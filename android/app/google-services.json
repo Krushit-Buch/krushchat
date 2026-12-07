@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "369090394196",
+    "project_id": "krushchat-47a67",
+    "storage_bucket": "krushchat-47a67.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:369090394196:android:26cdfc30627783c25ed5c1",
+        "android_client_info": {
+          "package_name": "com.app.krushchat"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "369090394196-6p613ol202sro4smgsjtpvu5tahqei61.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.app.krushchat",
+            "certificate_hash": "415008d8f1aff66daef3d41d164ce756d776362c"
+          }
+        },
+        {
+          "client_id": "369090394196-ptv17fajegnro7th75iffm4p07uah2lv.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDMZaRVh3YqWytpYizjqT0FlLa_2_D0pzA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "369090394196-ptv17fajegnro7th75iffm4p07uah2lv.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

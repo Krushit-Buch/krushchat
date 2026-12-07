@@ -1,0 +1,803 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:get/get.dart';
+import 'package:krushchat/Screens/Profile/profile_screen.dart';
+import 'package:krushchat/Screens/chatScreen.dart';
+import 'package:krushchat/Services/chat_service.dart';
+import 'package:krushchat/theme/app_colors.dart';
+import 'package:krushchat/theme/theme_controller.dart';
+import 'package:krushchat/widgets/krush_loader.dart';
+import '../models/user_model.dart';
+
+class ChatListScreen extends StatefulWidget {
+  @override
+  _ChatListScreenState createState() => _ChatListScreenState();
+}
+
+class _ChatListScreenState extends State<ChatListScreen>
+    with SingleTickerProviderStateMixin {
+  final ChatService _chatService = ChatService();
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
+  bool _showSearchResults = false;
+  late final AnimationController _fabAnim;
+
+  @override
+  void initState() {
+    super.initState();
+    _fabAnim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 600),
+    )..forward();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _fabAnim.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).extension<AppColors>()!;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.light,
+        statusBarBrightness: Brightness.dark,
+      ),
+      child: Scaffold(
+        backgroundColor: colors.background,
+        body: Column(
+          children: [
+            _buildHeader(colors, isDark),
+            _buildSearchBar(colors),
+            Expanded(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 300),
+                child: _showSearchResults
+                    ? _buildSearchResults(colors)
+                    : _buildRecentChats(colors),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── Header ──────────────────────────────────────────────────────────────────
+  Widget _buildHeader(AppColors colors, bool isDark) {
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 14.h),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            colors.brandTeal,
+            colors.brandTeal.withAlpha(210),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: colors.brandTeal.withAlpha(60),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: SafeArea(
+        bottom: false,
+        child: StreamBuilder<DocumentSnapshot>(
+          stream: FirebaseFirestore.instance
+              .collection('users')
+              .doc(FirebaseAuth.instance.currentUser!.uid)
+              .snapshots(),
+        builder: (context, snapshot) {
+          final data = (snapshot.data?.data() as Map<String, dynamic>?);
+          final username = data?['username'] ?? 'KrushChat';
+          final photoUrl = data?['photoUrl'] as String?;
+
+          return Row(
+            children: [
+              // User avatar
+              GestureDetector(
+                onTap: () => Get.to(
+                  () => const ProfileScreen(),
+                  transition: Transition.rightToLeft,
+                ),
+                child: Container(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: Colors.white.withAlpha(180),
+                      width: 2.5,
+                    ),
+                  ),
+                  child: CircleAvatar(
+                    radius: 16.r,
+                    backgroundColor: Colors.white.withAlpha(40),
+                    backgroundImage: photoUrl != null
+                        ? NetworkImage(photoUrl)
+                        : null,
+                    child: photoUrl == null
+                        ? Text(
+                            username.isNotEmpty
+                                ? username[0].toUpperCase()
+                                : '?',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 16.sp,
+                            ),
+                          )
+                        : null,
+                  ),
+                ),
+              ),
+
+              SizedBox(width: 12.w),
+
+              // Username + subtitle
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      username,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 17.sp,
+                        letterSpacing: 0.2,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+
+              _HeaderAction(
+                icon: const Icon(Icons.notifications_outlined,
+                    color: Colors.white, size: 22),
+                onTap: () {
+                  Get.snackbar(
+                    'Coming Soon',
+                    'Notifications will be available in Phase 5!',
+                    snackPosition: SnackPosition.BOTTOM,
+                    backgroundColor: colors.surface,
+                    colorText: colors.textPrimary,
+                    margin: EdgeInsets.all(16.r),
+                    borderRadius: 12.r,
+                  );
+                },
+              ),
+            ],
+          );
+        },
+      ),
+      ),
+    );
+  }
+
+  // ── Search bar ───────────────────────────────────────────────────────────────
+  Widget _buildSearchBar(AppColors colors) {
+    return Container(
+      margin: EdgeInsets.fromLTRB(16.w, 14.h, 16.w, 0),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(18.r),
+        boxShadow: [
+          BoxShadow(
+            color: colors.textSecondary.withAlpha(20),
+            blurRadius: 12,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: TextField(
+        controller: _searchController,
+        style: TextStyle(
+          color: colors.textPrimary,
+          fontSize: 14.sp,
+        ),
+        decoration: InputDecoration(
+          hintText: 'Search people or chats…',
+          hintStyle: TextStyle(
+            color: colors.textSecondary,
+            fontSize: 14.sp,
+          ),
+          prefixIcon: Icon(
+            Icons.search_rounded,
+            color: colors.textSecondary,
+            size: 20,
+          ),
+          suffixIcon: _showSearchResults
+              ? IconButton(
+                  icon: Icon(Icons.close_rounded,
+                      color: colors.textSecondary, size: 20),
+                  onPressed: _clearSearch,
+                )
+              : null,
+          border: InputBorder.none,
+          contentPadding:
+              EdgeInsets.symmetric(horizontal: 16.w, vertical: 14.h),
+        ),
+        onChanged: (value) {
+          setState(() {
+            _searchQuery = value.toLowerCase();
+            _showSearchResults = value.isNotEmpty;
+          });
+        },
+      ),
+    );
+  }
+
+  // ── Search results ───────────────────────────────────────────────────────────
+  Widget _buildSearchResults(AppColors colors) {
+    return StreamBuilder<List<UserModel>>(
+      key: const ValueKey('search'),
+      stream: _chatService.allUsers,
+      builder: (context, snapshot) {
+        if (!snapshot.hasData) {
+          return const Center(child: KrushSpinner());
+        }
+
+        final users = snapshot.data!
+            .where((u) =>
+                u.username.toLowerCase().contains(_searchQuery) ||
+                (u.email?.toLowerCase().contains(_searchQuery) ?? false))
+            .toList();
+
+        if (users.isEmpty) {
+          return _buildEmptyState(
+            colors: colors,
+            icon: Icons.search_off_rounded,
+            title: 'Nobody found',
+            subtitle: 'Try a different name or email address',
+          );
+        }
+
+        return ListView.separated(
+          padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 12.h),
+          itemCount: users.length,
+          separatorBuilder: (_, __) => SizedBox(height: 8.h),
+          itemBuilder: (context, index) {
+            final user = users[index];
+            return _SearchUserCard(
+              user: user,
+              colors: colors,
+              onTap: () => _startChat(user),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  // ── Recent chats ─────────────────────────────────────────────────────────────
+  Widget _buildRecentChats(AppColors colors) {
+    return StreamBuilder<List<ChatPreview>>(
+      key: const ValueKey('chats'),
+      stream: _chatService.recentChats,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting &&
+            !snapshot.hasData) {
+          return const Center(child: KrushSpinner());
+        }
+
+        if (!snapshot.hasData || snapshot.data!.isEmpty) {
+          return _buildEmptyState(
+            colors: colors,
+            icon: Icons.chat_bubble_outline_rounded,
+            title: 'No chats yet',
+            subtitle: 'Search for someone above and start a conversation!',
+          );
+        }
+
+        final chats = snapshot.data!;
+        return ListView.builder(
+          padding: EdgeInsets.symmetric(horizontal: 0, vertical: 10.h),
+          itemCount: chats.length,
+          itemBuilder: (context, index) {
+            final chat = chats[index];
+            return _ChatTile(
+              chat: chat,
+              username: chat.otherUser.username,
+              photoUrl: chat.otherUser.photoUrl,
+              colors: colors,
+              onTap: () => _startChat(chat.otherUser),
+              onClear: () => _deleteEntireChat(chat.chatId),
+              onDelete: () async {
+                final confirmed =
+                    await _showDeleteDialog(context, chat);
+                return confirmed ?? false;
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+
+  // ── Empty state ──────────────────────────────────────────────────────────────
+  Widget _buildEmptyState({
+    required AppColors colors,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+  }) {
+    return Center(
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: 40.w),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 88.r,
+              height: 88.r,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    colors.brandTeal.withAlpha(20),
+                    colors.primary.withAlpha(20),
+                  ],
+                ),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, size: 40.r, color: colors.brandTeal),
+            ),
+            SizedBox(height: 20.h),
+            Text(
+              title,
+              style: TextStyle(
+                fontSize: 18.sp,
+                fontWeight: FontWeight.w700,
+                color: colors.textPrimary,
+              ),
+            ),
+            SizedBox(height: 8.h),
+            Text(
+              subtitle,
+              style: TextStyle(
+                fontSize: 13.sp,
+                color: colors.textSecondary,
+                height: 1.5,
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── Helpers ──────────────────────────────────────────────────────────────────
+  Future<bool?> _showDeleteDialog(
+    BuildContext context,
+    ChatPreview chat,
+  ) async {
+    final colors = Theme.of(context).extension<AppColors>()!;
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: colors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20.r),
+        ),
+        title: Text('Delete chat?',
+            style: TextStyle(
+                color: colors.textPrimary, fontWeight: FontWeight.w700)),
+        content: Text(
+          'This permanently deletes your conversation with ${chat.otherUser.username}.',
+          style: TextStyle(color: colors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('Cancel',
+                style: TextStyle(color: colors.textSecondary)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text('Delete',
+                style: TextStyle(color: colors.error)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _deleteEntireChat(String chatId) async {
+    try {
+      final msgs = await FirebaseFirestore.instance
+          .collection('chats')
+          .doc(chatId)
+          .collection('messages')
+          .get();
+      final batch = FirebaseFirestore.instance.batch();
+      for (final m in msgs.docs) {
+        batch.delete(m.reference);
+      }
+      await batch.commit();
+    } catch (e) {
+      debugPrint('Clear messages error: $e');
+    }
+  }
+
+  void _startChat(UserModel otherUser) {
+    Get.to(
+      () => ChatScreen(otherUser: otherUser),
+      transition: Transition.rightToLeft,
+      duration: const Duration(milliseconds: 300),
+    );
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    setState(() {
+      _searchQuery = '';
+      _showSearchResults = false;
+    });
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Header icon button
+// ─────────────────────────────────────────────────────────────────────────────
+class _HeaderAction extends StatelessWidget {
+  final Widget icon;
+  final VoidCallback onTap;
+
+  const _HeaderAction({required this.icon, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white.withAlpha(20),
+      borderRadius: BorderRadius.circular(12.r),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12.r),
+        child: Padding(
+          padding: EdgeInsets.all(8.r),
+          child: icon,
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Search user card
+// ─────────────────────────────────────────────────────────────────────────────
+class _SearchUserCard extends StatelessWidget {
+  final UserModel user;
+  final AppColors colors;
+  final VoidCallback onTap;
+
+  const _SearchUserCard({
+    required this.user,
+    required this.colors,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: colors.surface,
+      borderRadius: BorderRadius.circular(16.r),
+      elevation: 0,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16.r),
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h),
+          child: Row(
+            children: [
+              _Avatar(
+                photoUrl: user.photoUrl,
+                name: user.username,
+                colors: colors,
+                radius: 16.r,
+              ),
+              SizedBox(width: 12.w),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      user.username,
+                      style: TextStyle(
+                        fontSize: 15.sp,
+                        fontWeight: FontWeight.w600,
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                    if (user.email != null)
+                      Text(
+                        user.email!,
+                        style: TextStyle(
+                          fontSize: 12.sp,
+                          color: colors.textSecondary,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                  ],
+                ),
+              ),
+              Container(
+                padding:
+                    EdgeInsets.symmetric(horizontal: 12.w, vertical: 6.h),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [colors.brandTeal, colors.secondary],
+                  ),
+                  borderRadius: BorderRadius.circular(20.r),
+                ),
+                child: Text(
+                  'Message',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 12.sp,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Chat tile
+// ─────────────────────────────────────────────────────────────────────────────
+class _ChatTile extends StatelessWidget {
+  final ChatPreview chat;
+  final String username;
+  final String? photoUrl;
+  final AppColors colors;
+  final VoidCallback onTap;
+  final VoidCallback onClear;
+  final Future<bool> Function() onDelete;
+
+  const _ChatTile({
+    required this.chat,
+    required this.username,
+    required this.photoUrl,
+    required this.colors,
+    required this.onTap,
+    required this.onClear,
+    required this.onDelete,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Dismissible(
+      key: Key(chat.chatId),
+      background: _swipeBg(
+        color: colors.primary,
+        icon: Icons.clear_all_rounded,
+        alignment: Alignment.centerLeft,
+      ),
+      secondaryBackground: _swipeBg(
+        color: colors.error,
+        icon: Icons.delete_rounded,
+        alignment: Alignment.centerRight,
+      ),
+      confirmDismiss: (dir) async {
+        if (dir == DismissDirection.endToStart) {
+          return await onDelete();
+        } else {
+          onClear();
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Text('Chat cleared!'),
+              backgroundColor: colors.brandTeal,
+              behavior: SnackBarBehavior.floating,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12.r)),
+            ),
+          );
+          return false;
+        }
+      },
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 10.h),
+          child: Row(
+            children: [
+              // Avatar with unread badge
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  _Avatar(
+                    photoUrl: photoUrl,
+                    name: username,
+                    colors: colors,
+                    radius: 22.r,
+                  ),
+                  if (chat.unreadCount > 0)
+                    Positioned(
+                      right: -4,
+                      top: -4,
+                      child: Container(
+                        padding: EdgeInsets.all(4.r),
+                        constraints: BoxConstraints(
+                          minWidth: 20.r,
+                          minHeight: 20.r,
+                        ),
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [colors.brandTeal, colors.secondary],
+                          ),
+                          borderRadius: BorderRadius.circular(12.r),
+                          border: Border.all(
+                            color: Theme.of(context).scaffoldBackgroundColor,
+                            width: 2,
+                          ),
+                        ),
+                        child: Center(
+                          child: Text(
+                            chat.unreadCount > 99
+                                ? '99+'
+                                : '${chat.unreadCount}',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 10.sp,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+
+              SizedBox(width: 14.w),
+
+              // Content
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            username,
+                            style: TextStyle(
+                              fontSize: 15.sp,
+                              fontWeight: chat.unreadCount > 0
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              color: colors.textPrimary,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (chat.lastTimestamp != null)
+                          Text(
+                            _formatTimestamp(chat.lastTimestamp!),
+                            style: TextStyle(
+                              fontSize: 11.sp,
+                              color: chat.unreadCount > 0
+                                  ? colors.brandTeal
+                                  : colors.textSecondary,
+                              fontWeight: chat.unreadCount > 0
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                            ),
+                          ),
+                      ],
+                    ),
+                    SizedBox(height: 3.h),
+                    Text(
+                      chat.lastMessage ?? 'No messages yet',
+                      style: TextStyle(
+                        fontSize: 13.sp,
+                        color: colors.textSecondary,
+                        fontWeight: chat.unreadCount > 0
+                            ? FontWeight.w500
+                            : FontWeight.w400,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _swipeBg({
+    required Color color,
+    required IconData icon,
+    required AlignmentGeometry alignment,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [color, color.withAlpha(200)],
+        ),
+      ),
+      alignment: alignment,
+      padding: EdgeInsets.symmetric(horizontal: 24.w),
+      child: Icon(icon, color: Colors.white, size: 26),
+    );
+  }
+
+  String _formatTimestamp(Timestamp ts) {
+    final dt = ts.toDate();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final yesterday = today.subtract(const Duration(days: 1));
+    final msgDay = DateTime(dt.year, dt.month, dt.day);
+
+    if (msgDay == today) {
+      return '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+    } else if (msgDay == yesterday) {
+      return 'Yesterday';
+    } else {
+      return '${dt.day}/${dt.month}';
+    }
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Reusable Avatar widget
+// ─────────────────────────────────────────────────────────────────────────────
+class _Avatar extends StatelessWidget {
+  final String? photoUrl;
+  final String name;
+  final AppColors colors;
+  final double radius;
+
+  const _Avatar({
+    required this.photoUrl,
+    required this.name,
+    required this.colors,
+    required this.radius,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final initials =
+        name.isNotEmpty ? name[0].toUpperCase() : '?';
+
+    // Generate a stable color per initial
+    final hue = (initials.codeUnitAt(0) * 47) % 360;
+    final bgColor = HSLColor.fromAHSL(1, hue.toDouble(), 0.55, 0.45).toColor();
+
+    return CircleAvatar(
+      radius: radius,
+      backgroundColor: bgColor,
+      backgroundImage: photoUrl != null ? NetworkImage(photoUrl!) : null,
+      child: photoUrl == null
+          ? Text(
+              initials,
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+                fontSize: (radius * 0.65).sp,
+              ),
+            )
+          : null,
+    );
+  }
+}

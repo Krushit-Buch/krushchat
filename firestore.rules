@@ -1,0 +1,91 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // HELPER FUNCTIONS
+    // =========================================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    // Check participant membership from the stored array
+    function isParticipant(participants) {
+      return isAuthenticated() && request.auth.uid in participants;
+    }
+
+    // Derive participant check from the chatId itself.
+    // chatId format: sortedUid1_sortedUid2 (both UIDs are always embedded)
+    function isParticipantByChatId(chatId) {
+      return isAuthenticated() && chatId.matches('.*' + request.auth.uid + '.*');
+    }
+
+    // =========================================================================
+    // DEFAULT DENY ALL
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // USERS COLLECTION: /users/{uid}
+    // =========================================================================
+    match /users/{uid} {
+      // Any logged-in user can read profiles (required for search & display)
+      allow read: if isAuthenticated();
+
+      // Only the user themselves can write their own profile
+      allow create, update, delete: if isOwner(uid);
+    }
+
+    // =========================================================================
+    // CHATS COLLECTION: /chats/{chatId}
+    // =========================================================================
+    match /chats/{chatId} {
+
+      // Read: must be a participant stored in the doc
+      allow read: if isParticipant(resource.data.participants);
+
+      // Create: caller must be in the incoming participants array, exactly 2 participants
+      allow create: if isParticipant(request.resource.data.participants)
+                    && request.resource.data.participants.size() == 2;
+
+      // Update: caller must be a current participant.
+      // Allow updating lastMessage/lastTimestamp; participants array may be re-written
+      // as long as it still contains the caller and has exactly 2 entries.
+      allow update: if isParticipant(resource.data.participants)
+                    && request.resource.data.participants.size() == 2
+                    && request.auth.uid in request.resource.data.participants;
+
+      // Delete: current participants only
+      allow delete: if isParticipant(resource.data.participants);
+
+      // =======================================================================
+      // MESSAGES SUBCOLLECTION: /chats/{chatId}/messages/{messageId}
+      // =======================================================================
+      match /messages/{messageId} {
+
+        // Read: caller's UID must appear in the chatId string
+        // (chatId is always "smallerUid_largerUid")
+        allow read: if isParticipantByChatId(chatId);
+
+        // Create: caller's UID in chatId AND senderId matches caller
+        allow create: if isParticipantByChatId(chatId)
+                      && request.resource.data.senderId == request.auth.uid;
+
+        // Update: only read-receipt / status field changes allowed
+        allow update: if isParticipantByChatId(chatId)
+                      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+
+        // Delete: any participant can delete (for clear history feature)
+        allow delete: if isParticipantByChatId(chatId);
+      }
+    }
+  }
+}
