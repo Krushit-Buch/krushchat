@@ -2,10 +2,14 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
+import 'package:krushchat/Screens/Profile/delete_account_screen.dart';
 import 'package:krushchat/Services/authentication.dart';
+import 'package:krushchat/controllers/auth_controller.dart';
+import 'package:krushchat/widgets/avatar_image.dart';
 import 'package:krushchat/theme/app_colors.dart';
 import 'package:krushchat/theme/app_theme.dart';
 import 'package:krushchat/theme/theme_controller.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key});
@@ -51,6 +55,23 @@ class ProfileScreen extends StatelessWidget {
             _LogoutTile(colors: colors),
           ]),
 
+          SizedBox(height: AppTheme.spacingLg.h),
+
+          // ── About section ────────────────────────────────────────────────────
+          _SectionLabel(label: 'ABOUT', colors: colors),
+          SizedBox(height: AppTheme.spacingSm.h),
+          _SettingsCard(colors: colors, children: [
+            _PrivacyPolicyTile(colors: colors),
+          ]),
+
+          // Kept apart from Sign Out so it can't be hit by mistake.
+          SizedBox(height: AppTheme.spacingLg.h),
+          _SectionLabel(label: 'DANGER ZONE', colors: colors),
+          SizedBox(height: AppTheme.spacingSm.h),
+          _SettingsCard(colors: colors, children: [
+            _DeleteAccountTile(colors: colors),
+          ]),
+
           SizedBox(height: AppTheme.spacingXxl.h),
         ],
       ),
@@ -68,9 +89,21 @@ class _UserHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final photoUrl = user?.photoURL;
-    final displayName = user?.displayName ?? user?.email?.split('@').first ?? 'User';
+    // Obx must read the observables inside its own builder.
+    return Obx(() => _buildHeader(AuthController.to));
+  }
+
+  Widget _buildHeader(AuthController auth) {
+    final profileName = auth.myUsername.value;
+    final fallbackName =
+        user?.displayName ?? user?.email?.split('@').first ?? 'User';
+    final displayName = profileName.isNotEmpty
+        ? profileName
+        : (fallbackName.isNotEmpty ? fallbackName : 'User');
     final email = user?.email ?? '';
+    // Profile photo comes from Firestore (supports inline avatars).
+    final image =
+        avatarImageProvider(auth.myPhotoUrl.value ?? user?.photoURL);
 
     return Column(
       children: [
@@ -78,8 +111,8 @@ class _UserHeader extends StatelessWidget {
         CircleAvatar(
           radius: 44.r,
           backgroundColor: colors.primaryLight,
-          backgroundImage: photoUrl != null ? NetworkImage(photoUrl) : null,
-          child: photoUrl == null
+          backgroundImage: image,
+          child: image == null
               ? Text(
                   displayName[0].toUpperCase(),
                   style: TextStyle(
@@ -393,6 +426,123 @@ class _LogoutTile extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+// ── Privacy Policy Tile ─────────────────────────────────────────────────────────
+
+/// Google Play requires the privacy policy to be reachable inside the app.
+const _privacyPolicyUrl = 'https://krushchat-47a67.web.app/privacy';
+
+class _PrivacyPolicyTile extends StatelessWidget {
+  final AppColors colors;
+
+  const _PrivacyPolicyTile({required this.colors});
+
+  Future<void> _open() async {
+    var opened = false;
+    try {
+      opened = await launchUrl(
+        Uri.parse(_privacyPolicyUrl),
+        mode: LaunchMode.externalApplication,
+      );
+    } catch (_) {
+      opened = false;
+    }
+    if (!opened) {
+      Get.snackbar(
+        'Couldn\'t open the link',
+        'Visit krushchat-47a67.web.app/privacy in your browser.',
+        snackPosition: SnackPosition.BOTTOM,
+        margin: const EdgeInsets.all(12),
+        duration: const Duration(seconds: 4),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      contentPadding: EdgeInsets.symmetric(
+        horizontal: AppTheme.spacingMd.w,
+        vertical: AppTheme.spacingXs.h,
+      ),
+      leading: _SettingsIcon(
+        icon: Icons.privacy_tip_outlined,
+        colors: colors,
+      ),
+      title: Text(
+        'Privacy Policy',
+        style: TextStyle(
+          fontFamily: 'Inter',
+          fontSize: 15.sp,
+          fontWeight: FontWeight.w500,
+          color: colors.textPrimary,
+        ),
+      ),
+      subtitle: Text(
+        'How KrushChat handles your data',
+        style: TextStyle(
+          fontFamily: 'Inter',
+          fontSize: 12.sp,
+          color: colors.textSecondary,
+        ),
+      ),
+      // Signals that it leaves the app and opens the browser.
+      trailing: Icon(
+        Icons.open_in_new_rounded,
+        color: colors.textSecondary,
+        size: 18.sp,
+        semanticLabel: 'Opens in browser',
+      ),
+      onTap: _open,
+    );
+  }
+}
+
+// ── Delete Account Tile ─────────────────────────────────────────────────────────
+
+class _DeleteAccountTile extends StatelessWidget {
+  final AppColors colors;
+
+  const _DeleteAccountTile({required this.colors});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      contentPadding: EdgeInsets.symmetric(
+        horizontal: AppTheme.spacingMd.w,
+        vertical: AppTheme.spacingXs.h,
+      ),
+      leading: _SettingsIcon(
+        icon: Icons.delete_forever_rounded,
+        colors: colors,
+        isDestructive: true,
+      ),
+      title: Text(
+        'Delete account',
+        style: TextStyle(
+          fontFamily: 'Inter',
+          fontSize: 15.sp,
+          fontWeight: FontWeight.w500,
+          color: colors.error,
+        ),
+      ),
+      subtitle: Text(
+        'Permanently delete your account and messages',
+        style: TextStyle(
+          fontFamily: 'Inter',
+          fontSize: 12.sp,
+          color: colors.textSecondary,
+        ),
+      ),
+      trailing: Icon(
+        Icons.chevron_right_rounded,
+        color: colors.textSecondary,
+        size: 20.sp,
+      ),
+      onTap: () => Get.to(() => const DeleteAccountScreen()),
     );
   }
 }

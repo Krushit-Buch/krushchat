@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -7,14 +9,18 @@ import 'package:get/get.dart';
 import 'package:krushchat/Screens/Profile/profile_screen.dart';
 import 'package:krushchat/Screens/chatScreen.dart';
 import 'package:krushchat/Services/chat_service.dart';
+import 'package:krushchat/Services/user_service.dart';
 import 'package:krushchat/theme/app_colors.dart';
-import 'package:krushchat/theme/theme_controller.dart';
+import 'package:krushchat/utils/log.dart';
+import 'package:krushchat/widgets/avatar_image.dart';
 import 'package:krushchat/widgets/krush_loader.dart';
 import '../models/user_model.dart';
 
 class ChatListScreen extends StatefulWidget {
+  const ChatListScreen({super.key});
+
   @override
-  _ChatListScreenState createState() => _ChatListScreenState();
+  State<ChatListScreen> createState() => _ChatListScreenState();
 }
 
 class _ChatListScreenState extends State<ChatListScreen>
@@ -23,6 +29,18 @@ class _ChatListScreenState extends State<ChatListScreen>
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
   bool _showSearchResults = false;
+  Timer? _searchDebounce;
+  Future<List<UserModel>>? _searchFuture;
+
+  // Chats removed locally before the server confirms (keeps Dismissible happy).
+  final Set<String> _hiddenChatIds = {};
+
+  // Created once so rebuilds (search typing, swipes) don't resubscribe and
+  // re-decrypt every preview.
+  late final Stream<List<ChatPreview>> _recentChats = _chatService.recentChats;
+  late final Stream<DocumentSnapshot<Map<String, dynamic>>> _myProfile =
+      UserService.publicDoc(FirebaseAuth.instance.currentUser?.uid ?? '_')
+          .snapshots();
   late final AnimationController _fabAnim;
 
   @override
@@ -36,6 +54,7 @@ class _ChatListScreenState extends State<ChatListScreen>
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     _fabAnim.dispose();
     super.dispose();
@@ -95,13 +114,10 @@ class _ChatListScreenState extends State<ChatListScreen>
       ),
       child: SafeArea(
         bottom: false,
-        child: StreamBuilder<DocumentSnapshot>(
-          stream: FirebaseFirestore.instance
-              .collection('users')
-              .doc(FirebaseAuth.instance.currentUser!.uid)
-              .snapshots(),
+        child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+          stream: _myProfile,
         builder: (context, snapshot) {
-          final data = (snapshot.data?.data() as Map<String, dynamic>?);
+          final data = snapshot.data?.data();
           final username = data?['username'] ?? 'KrushChat';
           final photoUrl = data?['photoUrl'] as String?;
 
@@ -124,10 +140,8 @@ class _ChatListScreenState extends State<ChatListScreen>
                   child: CircleAvatar(
                     radius: 16.r,
                     backgroundColor: Colors.white.withAlpha(40),
-                    backgroundImage: photoUrl != null
-                        ? NetworkImage(photoUrl)
-                        : null,
-                    child: photoUrl == null
+                    backgroundImage: avatarImageProvider(photoUrl),
+                    child: avatarImageProvider(photoUrl) == null
                         ? Text(
                             username.isNotEmpty
                                 ? username[0].toUpperCase()
@@ -232,9 +246,22 @@ class _ChatListScreenState extends State<ChatListScreen>
               EdgeInsets.symmetric(horizontal: 16.w, vertical: 14.h),
         ),
         onChanged: (value) {
+          final query = value.trim().toLowerCase();
           setState(() {
-            _searchQuery = value.toLowerCase();
-            _showSearchResults = value.isNotEmpty;
+            _searchQuery = query;
+            _showSearchResults = query.isNotEmpty;
+            // Don't show the previous query's results under the new one.
+            _searchFuture = null;
+          });
+          // Debounce so each keystroke doesn't hit Firestore.
+          _searchDebounce?.cancel();
+          _searchDebounce = Timer(const Duration(milliseconds: 350), () {
+            if (!mounted) return;
+            setState(() {
+              _searchFuture = query.isEmpty
+                  ? null
+                  : _chatService.searchUsers(query);
+            });
           });
         },
       ),
@@ -243,33 +270,40 @@ class _ChatListScreenState extends State<ChatListScreen>
 
   // ── Search results ───────────────────────────────────────────────────────────
   Widget _buildSearchResults(AppColors colors) {
-    return StreamBuilder<List<UserModel>>(
-      key: const ValueKey('search'),
-      stream: _chatService.allUsers,
+    return FutureBuilder<List<UserModel>>(
+      key: ValueKey('search:$_searchQuery'),
+      future: _searchFuture,
       builder: (context, snapshot) {
-        if (!snapshot.hasData) {
+        if (_searchFuture == null ||
+            snapshot.connectionState == ConnectionState.waiting) {
           return const Center(child: KrushSpinner());
         }
+        if (snapshot.hasError) {
+          logDebug('Search error (${snapshot.error.runtimeType})');
+          return _buildEmptyState(
+            colors: colors,
+            icon: Icons.cloud_off_rounded,
+            title: 'Search failed',
+            subtitle: 'Check your connection and try again.',
+          );
+        }
 
-        final users = snapshot.data!
-            .where((u) =>
-                u.username.toLowerCase().contains(_searchQuery) ||
-                (u.email?.toLowerCase().contains(_searchQuery) ?? false))
-            .toList();
+        final users = snapshot.data ?? const <UserModel>[];
 
         if (users.isEmpty) {
           return _buildEmptyState(
             colors: colors,
             icon: Icons.search_off_rounded,
             title: 'Nobody found',
-            subtitle: 'Try a different name or email address',
+            subtitle:
+                'Search by the start of a name, or type someone\'s full email address.',
           );
         }
 
         return ListView.separated(
           padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 12.h),
           itemCount: users.length,
-          separatorBuilder: (_, __) => SizedBox(height: 8.h),
+          separatorBuilder: (_, _) => SizedBox(height: 8.h),
           itemBuilder: (context, index) {
             final user = users[index];
             return _SearchUserCard(
@@ -287,14 +321,18 @@ class _ChatListScreenState extends State<ChatListScreen>
   Widget _buildRecentChats(AppColors colors) {
     return StreamBuilder<List<ChatPreview>>(
       key: const ValueKey('chats'),
-      stream: _chatService.recentChats,
+      stream: _recentChats,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting &&
             !snapshot.hasData) {
           return const Center(child: KrushSpinner());
         }
 
-        if (!snapshot.hasData || snapshot.data!.isEmpty) {
+        final chats = (snapshot.data ?? const <ChatPreview>[])
+            .where((c) => !_hiddenChatIds.contains(c.chatId))
+            .toList();
+
+        if (chats.isEmpty) {
           return _buildEmptyState(
             colors: colors,
             icon: Icons.chat_bubble_outline_rounded,
@@ -302,8 +340,6 @@ class _ChatListScreenState extends State<ChatListScreen>
             subtitle: 'Search for someone above and start a conversation!',
           );
         }
-
-        final chats = snapshot.data!;
         return ListView.builder(
           padding: EdgeInsets.symmetric(horizontal: 0, vertical: 10.h),
           itemCount: chats.length,
@@ -315,11 +351,12 @@ class _ChatListScreenState extends State<ChatListScreen>
               photoUrl: chat.otherUser.photoUrl,
               colors: colors,
               onTap: () => _startChat(chat.otherUser),
-              onClear: () => _deleteEntireChat(chat.chatId),
+              onClear: () => _clearChat(chat.chatId),
               onDelete: () async {
                 final confirmed =
-                    await _showDeleteDialog(context, chat);
-                return confirmed ?? false;
+                    await _showDeleteDialog(context, chat) ?? false;
+                if (confirmed) _deleteChat(chat.chatId);
+                return confirmed;
               },
             );
           },
@@ -397,7 +434,7 @@ class _ChatListScreenState extends State<ChatListScreen>
             style: TextStyle(
                 color: colors.textPrimary, fontWeight: FontWeight.w700)),
         content: Text(
-          'This permanently deletes your conversation with ${chat.otherUser.username}.',
+          'This removes the chat with ${chat.otherUser.username} from your list and hides its messages on your side. ${chat.otherUser.username} keeps their copy. It comes back if they message you again.',
           style: TextStyle(color: colors.textSecondary),
         ),
         actions: [
@@ -416,21 +453,39 @@ class _ChatListScreenState extends State<ChatListScreen>
     );
   }
 
-  Future<void> _deleteEntireChat(String chatId) async {
+  /// Clear for me only — the other participant keeps their messages.
+  Future<void> _clearChat(String chatId) async {
     try {
-      final msgs = await FirebaseFirestore.instance
-          .collection('chats')
-          .doc(chatId)
-          .collection('messages')
-          .get();
-      final batch = FirebaseFirestore.instance.batch();
-      for (final m in msgs.docs) {
-        batch.delete(m.reference);
-      }
-      await batch.commit();
+      await _chatService.clearChat(chatId);
     } catch (e) {
-      debugPrint('Clear messages error: $e');
+      logDebug('Clear chat error (${e.runtimeType})');
+      _showError('Couldn\'t clear the chat. Try again.');
     }
+  }
+
+  /// Remove from my list until a new message arrives.
+  Future<void> _deleteChat(String chatId) async {
+    setState(() => _hiddenChatIds.add(chatId));
+    try {
+      await _chatService.deleteChat(chatId);
+    } catch (e) {
+      logDebug('Delete chat error (${e.runtimeType})');
+      if (mounted) setState(() => _hiddenChatIds.remove(chatId));
+      _showError('Couldn\'t delete the chat. Try again.');
+    } finally {
+      // Once the server confirms, the stream filters it out by itself, and a
+      // future message must make it reappear.
+      Future.delayed(const Duration(seconds: 3), () {
+        if (mounted) setState(() => _hiddenChatIds.remove(chatId));
+      });
+    }
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+    );
   }
 
   void _startChat(UserModel otherUser) {
@@ -442,9 +497,11 @@ class _ChatListScreenState extends State<ChatListScreen>
   }
 
   void _clearSearch() {
+    _searchDebounce?.cancel();
     _searchController.clear();
     setState(() {
       _searchQuery = '';
+      _searchFuture = null;
       _showSearchResults = false;
     });
   }
@@ -522,15 +579,6 @@ class _SearchUserCard extends StatelessWidget {
                         color: colors.textPrimary,
                       ),
                     ),
-                    if (user.email != null)
-                      Text(
-                        user.email!,
-                        style: TextStyle(
-                          fontSize: 12.sp,
-                          color: colors.textSecondary,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
                   ],
                 ),
               ),
@@ -603,7 +651,7 @@ class _ChatTile extends StatelessWidget {
           onClear();
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: const Text('Chat cleared!'),
+              content: const Text('Chat cleared on your side'),
               backgroundColor: colors.brandTeal,
               behavior: SnackBarBehavior.floating,
               shape: RoundedRectangleBorder(
@@ -705,7 +753,10 @@ class _ChatTile extends StatelessWidget {
                     ),
                     SizedBox(height: 3.h),
                     Text(
-                      chat.lastMessage ?? 'No messages yet',
+                      chat.lastMessage ??
+                          (chat.peerDeleted
+                              ? 'Account deleted'
+                              : 'No messages yet'),
                       style: TextStyle(
                         fontSize: 13.sp,
                         color: colors.textSecondary,
@@ -787,8 +838,8 @@ class _Avatar extends StatelessWidget {
     return CircleAvatar(
       radius: radius,
       backgroundColor: bgColor,
-      backgroundImage: photoUrl != null ? NetworkImage(photoUrl!) : null,
-      child: photoUrl == null
+      backgroundImage: avatarImageProvider(photoUrl),
+      child: avatarImageProvider(photoUrl) == null
           ? Text(
               initials,
               style: TextStyle(

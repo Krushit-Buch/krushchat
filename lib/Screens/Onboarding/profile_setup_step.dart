@@ -1,13 +1,11 @@
 import 'dart:io';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:krushchat/Screens/ChatListScreen.dart';
 import 'package:krushchat/controllers/auth_controller.dart';
-import 'package:krushchat/controllers/onboarding_controller.dart';
+import 'package:krushchat/Services/user_service.dart';
+import 'package:krushchat/utils/log.dart';
 import 'package:krushchat/theme/app_colors.dart';
 import 'package:krushchat/widgets/krush_loader.dart';
 import 'package:krushchat/theme/app_theme.dart';
@@ -204,9 +202,13 @@ class _ProfileSetupStepState extends State<ProfileSetupStep>
                     size: 20,
                   ),
                 ),
-                validator: (v) => v == null || v.trim().isEmpty
-                    ? 'Please enter a display name'
-                    : null,
+                maxLength: 50,
+                validator: (v) {
+                  final name = v?.trim() ?? '';
+                  if (name.isEmpty) return 'Please enter a display name';
+                  if (name.length > 50) return 'Use 50 characters or fewer';
+                  return null;
+                },
               ),
 
               SizedBox(height: 40.h),
@@ -334,9 +336,11 @@ class _ProfileSetupStepState extends State<ProfileSetupStep>
     if (result == null) return;
     final picked = await picker.pickImage(
       source: result,
-      maxWidth: 512,
-      maxHeight: 512,
-      imageQuality: 80,
+      // Avatars are stored inline on the profile doc (no Cloud Storage on the
+      // Spark plan), so keep them small: ~10-20 KB.
+      maxWidth: 192,
+      maxHeight: 192,
+      imageQuality: 70,
     );
     if (picked != null && mounted) {
       setState(() => _pickedImage = File(picked.path));
@@ -348,36 +352,32 @@ class _ProfileSetupStepState extends State<ProfileSetupStep>
     setState(() => _isSaving = true);
 
     try {
-      final user = FirebaseAuth.instance.currentUser!;
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) return;
       final displayName = _nameController.text.trim();
-      debugPrint('STEP 1: User UID = ${user.uid}, Name = $displayName');
 
-      // Update Firebase Auth display name
       await user.updateDisplayName(displayName);
-      debugPrint('STEP 2: Auth display name updated');
+      await UserService.updateUsername(user.uid, displayName);
 
-      // Update Firestore user document
-      await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
-        'username': displayName,
-      }, SetOptions(merge: true));
-      debugPrint('STEP 3: Firestore doc updated');
+      // Previously the picked photo was silently discarded.
+      if (_pickedImage != null) {
+        final bytes = await _pickedImage!.readAsBytes();
+        await UserService.savePhoto(user.uid, bytes);
+      }
 
-      // Mark onboarding complete in GetStorage and AuthController
-      AuthController.to.completeOnboarding();
-      debugPrint('STEP 4: Onboarding marked complete in AuthController');
-
-      // Navigate to ChatListScreen
-      debugPrint('STEP 5: Navigating to ChatListScreen');
-      Get.offAll(
-        () => ChatListScreen(),
-        transition: Transition.noTransition,
-      );
-    } catch (e, stackTrace) {
-      debugPrint('ERROR in _saveAndFinish: $e\n$stackTrace');
+      // The root auth gate (main.dart) switches to the chat list when
+      // isOnboardingDone flips. Navigating here would replace that gate and
+      // break sign-out.
+      await AuthController.to.completeOnboarding();
+    } catch (e) {
+      logDebug('Profile save error (${e.runtimeType})');
       if (mounted) {
         setState(() => _isSaving = false);
+        final reason = e is FormatException
+            ? 'That photo is too large. Pick a smaller one.'
+            : 'Check your connection and try again.';
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to save profile: $e')),
+          SnackBar(content: Text('Couldn\'t save your profile. $reason')),
         );
       }
     }
