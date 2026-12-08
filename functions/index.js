@@ -1,8 +1,9 @@
 /**
  * KrushChat Cloud Functions — Push Notifications
  *
- * STATUS: ready to deploy (requires Firebase Blaze plan).
+ * STATUS: ready to deploy (requires Firebase Blaze plan + SMTP_PASS secret).
  *   cd functions && npm install && firebase deploy --only functions
+ * Also exports the email verification functions (email_verification.js).
  *
  * Privacy: messages are end-to-end encrypted. This function never reads or
  * forwards message content (it only ever has ciphertext anyway). The push
@@ -20,6 +21,9 @@ const { onDocumentCreated } = require("firebase-functions/v2/firestore");
 const logger = require("firebase-functions/logger");
 
 initializeApp();
+
+// Email verification by code (callables + daily cleanup).
+Object.assign(exports, require("./email_verification"));
 
 const INVALID_TOKEN_CODES = new Set([
   "messaging/registration-token-not-registered",

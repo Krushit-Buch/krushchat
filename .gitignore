@@ -48,3 +48,9 @@ app.*.map.json
 /android/key.properties
 *.jks
 *.keystore
+
+# Cloud Functions dependencies
+/functions/node_modules/
+/functions/.env.local
+/functions/.secret.local
+/functions/*.local

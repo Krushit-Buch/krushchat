@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:get_storage/get_storage.dart';
+import 'package:krushchat/Services/key_backup_crypto.dart';
 import 'package:krushchat/utils/log.dart';
 
 /// Thrown when a message cannot be encrypted (no local keys, or the
@@ -70,11 +71,19 @@ class DecryptResult {
       case null:
         return text ?? '';
       case DecryptError.keyChanged:
-        return 'Message encrypted for a previous key. It can\'t be shown on this device.';
+        return 'Encrypted for a key this device doesn\'t have. Restore your '
+            'chat backup (Profile › Chat backup) to read it.';
       case DecryptError.failed:
         return 'Couldn\'t decrypt this message.';
     }
   }
+}
+
+/// One of this device's key pairs.
+class _MyKey {
+  final SimpleKeyPair pair;
+  final String publicHex;
+  const _MyKey(this.pair, this.publicHex);
 }
 
 /// End-to-end encryption.
@@ -90,6 +99,11 @@ class DecryptResult {
 ///
 /// v1 (legacy, messages without `v`): raw X25519 output as AES key, no AAD,
 /// peer key looked up from the peer's current profile. Decrypt-only.
+///
+/// Keyring: besides the current private key, a device keeps up to
+/// [Keyring.maxRetired] retired ones (restored from a chat backup). A v2
+/// message is opened with whichever key matches the public key stored on it.
+
 class EncryptionService {
   static final EncryptionService instance = EncryptionService._internal();
   EncryptionService._internal();
@@ -108,6 +122,9 @@ class EncryptionService {
   SimpleKeyPair? _myKeyPair;
   String? _myPublicKeyHex;
 
+  /// Retired key pairs by public key (hex).
+  final Map<String, SimpleKeyPair> _retired = {};
+
   // Cache keys always include both public keys, so a cached secret can never
   // be reused for another account or after a key rotation.
   final Map<String, SecretKey> _keyCache = {};
@@ -121,29 +138,39 @@ class EncryptionService {
 
   static String _privKeyStorageKey(String uid) => 'e2ee_private_key_hex_$uid';
   static String _pubKeyStorageKey(String uid) => 'e2ee_public_key_hex_$uid';
+  static String _retiredStorageKey(String uid) => 'e2ee_retired_keys_$uid';
 
   Future<void>? _initFuture;
   String? _initUid;
 
-  /// Load (or create) this device's key pair for [uid] and make sure the
-  /// public key is published. Safe to call repeatedly; concurrent calls for
-  /// the same uid share one run (no double key generation).
-  Future<void> initKeyPair(String uid) {
-    final running = _initFuture;
-    if (running != null && _initUid == uid) return running;
+  /// Load this device's key pair for [uid] and make sure the public key is
+  /// published. Safe to call repeatedly; concurrent calls for the same uid
+  /// share one run (no double key generation).
+  ///
+  /// A new key pair is only created with [allowGenerate]. AuthController
+  /// passes it after checking for a chat backup to restore; everywhere else
+  /// a missing key just means "not ready".
+  Future<void> initKeyPair(String uid, {bool allowGenerate = false}) async {
+    for (var running = _initFuture;
+        running != null && _initUid == uid;
+        running = _initFuture) {
+      await running;
+      // That run loaded a key, or this caller can't create one anyway.
+      if (_myUid != uid || _myKeyPair != null || !allowGenerate) return;
+    }
     // Account switch: wipe BEFORE registering the new run, so clear() can't
     // reset the mutex of the run we are about to start.
     if (_myUid != uid) clear();
     _myUid = uid;
     _initUid = uid;
-    final future = _initKeyPair(uid);
+    final future = _initKeyPair(uid, allowGenerate);
     _initFuture = future;
-    return future.whenComplete(() {
+    await future.whenComplete(() {
       if (identical(_initFuture, future)) _initFuture = null;
     });
   }
 
-  Future<void> _initKeyPair(String uid) async {
+  Future<void> _initKeyPair(String uid, bool allowGenerate) async {
     try {
       if (_myKeyPair == null) {
         // A read failure must abort: generating here would overwrite an
@@ -152,6 +179,10 @@ class EncryptionService {
         final pubHex = await _storage.read(key: _pubKeyStorageKey(uid));
         if (_myUid != uid) return; // signed out / switched meanwhile
 
+        if (privHex == null && !allowGenerate) {
+          logDebug('E2EE: no local key yet');
+          return;
+        }
         if (privHex != null) {
           // Never regenerate when a private key exists. Re-derive the public
           // key from it (repairs a missing/corrupt stored public key).
@@ -180,6 +211,8 @@ class EncryptionService {
           _myPublicKeyHex = newPubHex;
           logDebug('E2EE: generated new key pair');
         }
+        await _loadRetired(uid);
+        if (_myUid != uid) return;
       }
 
       // Publish only when the stored profile key differs (avoids a write on
@@ -198,12 +231,93 @@ class EncryptionService {
     }
   }
 
-  /// Permanently remove [uid]'s key pair from this device (account
-  /// deletion). Messages encrypted to it can never be read again.
+  Future<void> _loadRetired(String uid) async {
+    final raw = await _storage.read(key: _retiredStorageKey(uid));
+    final pairs = <String, SimpleKeyPair>{};
+    for (final priv in _decodeRetired(raw)) {
+      final pair = await _x25519.newKeyPairFromSeed(_hexToBytes(priv));
+      pairs[_bytesToHex((await pair.extractPublicKey()).bytes)] = pair;
+    }
+    if (_myUid != uid) return;
+    _retired
+      ..clear()
+      ..addAll(pairs);
+  }
+
+  static List<String> _decodeRetired(String? raw) {
+    if (raw == null) return const [];
+    try {
+      final list = jsonDecode(raw);
+      if (list is List) {
+        return [
+          for (final k in list)
+            if (k is String && _keyHexPattern.hasMatch(k)) k,
+        ];
+      }
+    } catch (_) {}
+    logDebug('E2EE: ignoring malformed retired key list');
+    return const [];
+  }
+
+  // ── Keyring (chat backup) ─────────────────────────────────────────────────
+
+  /// Whether this device holds a private key for [uid]. Throws if secure
+  /// storage can't be read (the caller must not assume "no key" then).
+  Future<bool> hasLocalKey(String uid) async =>
+      await _storage.read(key: _privKeyStorageKey(uid)) != null;
+
+  /// This device's keys for [uid], or null if it has none.
+  Future<Keyring?> exportKeyring(String uid) async {
+    final priv = await _storage.read(key: _privKeyStorageKey(uid));
+    if (priv == null || !_keyHexPattern.hasMatch(priv)) return null;
+    final retired =
+        _decodeRetired(await _storage.read(key: _retiredStorageKey(uid)));
+    return Keyring(current: priv, retired: retired);
+  }
+
+  /// Adds [restored] (from a chat backup) to this device's keys for [uid].
+  ///
+  /// No local key: the backup's current key becomes this device's key, so
+  /// contacts see no key change. Otherwise the local key stays current and
+  /// every restored key is kept as retired (old messages become readable).
+  /// Returns the keyring now stored on the device.
+  Future<Keyring> importKeyring(String uid, Keyring restored) async {
+    final local = await exportKeyring(uid);
+    final Keyring merged;
+    if (local == null) {
+      merged = restored;
+      await _storage.write(
+          key: _privKeyStorageKey(uid), value: restored.current);
+      await _storage.write(
+        key: _pubKeyStorageKey(uid),
+        value: await KeyBackupCrypto.publicKeyOf(restored.current),
+      );
+    } else {
+      merged = Keyring(
+        current: local.current,
+        retired: [...restored.all, ...local.retired],
+      );
+    }
+    await _storage.write(
+      key: _retiredStorageKey(uid),
+      value: jsonEncode(merged.retired),
+    );
+    // Reload so cached "key changed" results are retried with the new keys.
+    if (_myUid == uid || _initUid == uid) {
+      clear();
+      await initKeyPair(uid);
+    }
+    logDebug('E2EE: keyring restored (${merged.retired.length} retired)');
+    return merged;
+  }
+
+  /// Permanently remove [uid]'s key pairs from this device (account
+  /// deletion). Messages encrypted to them can never be read again.
   Future<void> deleteLocalKeys(String uid) async {
     if (_myUid == uid || _initUid == uid) clear();
     await _storage.delete(key: _privKeyStorageKey(uid));
     await _storage.delete(key: _pubKeyStorageKey(uid));
+    await _storage.delete(key: _retiredStorageKey(uid));
   }
 
   /// Wipe all in-memory key material. Call on sign-out / account switch.
@@ -213,6 +327,7 @@ class EncryptionService {
     _myUid = null;
     _myKeyPair = null;
     _myPublicKeyHex = null;
+    _retired.clear();
     _keyCache.clear();
     _legacyPeerKeys.clear();
     _plainCache.clear();
@@ -237,7 +352,8 @@ class EncryptionService {
           'They need to open KrushChat once.');
     }
 
-    final key = await _deriveKey(currentVersion, recipientKey!);
+    final key = await _deriveKey(
+        currentVersion, _MyKey(_myKeyPair!, _myPublicKeyHex!), recipientKey!);
     final box = await _aes.encrypt(
       utf8.encode(plaintext),
       secretKey: key,
@@ -302,10 +418,11 @@ class EncryptionService {
         final myKeyInMessage = iAmSender ? senderKey : recipientKey;
         final peerKey = iAmSender ? recipientKey! : senderKey!;
 
-        if (myKeyInMessage != _myPublicKeyHex) {
+        final mine = _keyFor(myKeyInMessage!);
+        if (mine == null) {
           result = const DecryptResult.fail(DecryptError.keyChanged);
         } else {
-          final key = await _deriveKey(version, peerKey);
+          final key = await _deriveKey(version, mine, peerKey);
           result = await _open(cipherHex, ivHex, key, _aad(chatId, senderId));
         }
       } else {
@@ -313,7 +430,8 @@ class EncryptionService {
         if (peerKey == null) {
           result = const DecryptResult.fail(DecryptError.failed);
         } else {
-          final key = await _deriveKey(1, peerKey);
+          final key = await _deriveKey(
+              1, _MyKey(_myKeyPair!, _myPublicKeyHex!), peerKey);
           result = await _open(cipherHex, ivHex, key, const []);
         }
       }
@@ -357,13 +475,26 @@ class EncryptionService {
 
   // ── Internals ─────────────────────────────────────────────────────────────
 
-  Future<SecretKey> _deriveKey(int version, String peerKeyHex) async {
-    final cacheKey = '$version|$_myPublicKeyHex|$peerKeyHex';
+  /// The current or a retired key pair with public key [publicHex].
+  _MyKey? _keyFor(String publicHex) {
+    if (publicHex == _myPublicKeyHex && _myKeyPair != null) {
+      return _MyKey(_myKeyPair!, publicHex);
+    }
+    final retired = _retired[publicHex];
+    return retired == null ? null : _MyKey(retired, publicHex);
+  }
+
+  Future<SecretKey> _deriveKey(
+    int version,
+    _MyKey mine,
+    String peerKeyHex,
+  ) async {
+    final cacheKey = '$version|${mine.publicHex}|$peerKeyHex';
     final cached = _keyCache[cacheKey];
     if (cached != null) return cached;
 
     final shared = await _x25519.sharedSecretKey(
-      keyPair: _myKeyPair!,
+      keyPair: mine.pair,
       remotePublicKey:
           SimplePublicKey(_hexToBytes(peerKeyHex), type: KeyPairType.x25519),
     );
@@ -375,7 +506,7 @@ class EncryptionService {
 
     SecretKey key = shared;
     if (version >= 2) {
-      final keys = [_myPublicKeyHex!, peerKeyHex]..sort();
+      final keys = [mine.publicHex, peerKeyHex]..sort();
       key = await _hkdf.deriveKey(
         secretKey: shared,
         nonce: utf8.encode('krushchat-e2ee-v2'),

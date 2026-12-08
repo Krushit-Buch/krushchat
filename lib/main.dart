@@ -6,9 +6,11 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:krushchat/Screens/Backup/restore_key_screen.dart';
 import 'package:krushchat/Screens/ChatListScreen.dart';
 import 'package:krushchat/Screens/LoginScren.dart';
 import 'package:krushchat/Screens/Onboarding/onboarding_screen.dart';
+import 'package:krushchat/Screens/verify_email_screen.dart';
 import 'package:krushchat/Services/account_deletion_service.dart';
 import 'package:krushchat/controllers/auth_controller.dart';
 
@@ -91,6 +93,17 @@ class MyApp extends StatelessWidget {
               return const _SplashScreen();
             }
             if (authCtrl.firebaseUser.value != null) {
+              if (authCtrl.needsEmailVerification.value) {
+                return const VerifyEmailScreen();
+              }
+              final gate = authCtrl.keyRestore.value;
+              if (gate != KeyRestoreGate.none) {
+                // Keyed so a state change rebuilds the screen from scratch.
+                return RestoreKeyScreen(
+                  key: ValueKey(gate),
+                  checkFailed: gate == KeyRestoreGate.checkFailed,
+                );
+              }
               return authCtrl.isOnboardingDone.value
                   ? const ChatListScreen()
                   : const OnboardingScreen();

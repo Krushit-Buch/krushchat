@@ -1,6 +1,6 @@
 # Security
 
-Last updated: 2026-12-08 (branch `fix/bugs-and-security`).
+Last updated: 2026-12-08 (branch `feature/key-backup`, stacked on `feature/email-verification`).
 
 ## Threat model
 
@@ -21,7 +21,19 @@ Last updated: 2026-12-08 (branch `fix/bugs-and-security`).
 - All-zero shared secret (low-order point) rejected.
 - v1 (legacy): raw X25519 output as AES key, no AAD. Decrypt-only.
 - Key change warning: peer key pinned on first use (TOFU); chat shows a banner when it changes, and sending is blocked until the user acknowledges it.
-- Key init is serialized (one run per uid). An existing private key is never overwritten; the public key is re-derived from it if the stored copy is missing.
+- Key init is serialized (one run per uid). An existing private key is never overwritten; the public key is re-derived from it if the stored copy is missing. A key is only generated after the backup check (`allowGenerate`), so a restore can't be pre-empted by a fresh key.
+
+## Key backup (optional, user-enabled)
+
+- Server stores only AES-256-GCM ciphertext of the keyring; the recovery key / passphrase never leaves the device. Server compromise = offline guessing only.
+- Recovery key: 160 bits from `Random.secure` → brute force infeasible; HKDF is enough.
+- Passphrase: Argon2id 19 MiB / t=2 / p=1, min 12 chars + denylist. **Residual risk:** a weak-but-accepted passphrase can be guessed offline by anyone holding the blob (server operator or a stolen backup doc). UI recommends the recovery key and says so.
+- AAD binds the blob to uid + current public key: a blob copied to another account, or with a swapped `publicKey` field, won't open.
+- KDF params read from the server are bounded (m 19–256 MiB, t ≤ 10, p ≤ 4): a tampered doc can't force a weak KDF or exhaust device memory.
+- Wrapping key cached on-device in secure storage (same protection as the private key it wraps). Lets the device re-seal without prompting.
+- Re-seal is a transaction that aborts if the backup was replaced elsewhere and merges the keys already in it: no device can silently drop another's keys.
+- Lost secret = backup unrecoverable (by design). Turn-off deletes the server doc.
+- Recovery key "Copy" puts it on the clipboard; the snackbar tells the user to clear it. Android 13+ shows a clipboard preview; nothing else reads it in-app.
 
 ## Data handling
 
@@ -31,8 +43,12 @@ Last updated: 2026-12-08 (branch `fix/bugs-and-security`).
 | email, fcmToken, currentSessionId, onboardingDone | `users/{uid}/private/account` | Owner only |
 | Message ciphertext, nonce, public keys | `chats/{id}/messages` | Two participants |
 | Last message (encrypted), unread counts, clearedAt/deletedAt | `chats/{id}` | Two participants |
-| Private key | Secure storage | Device only, excluded from backup |
-| Session id, onboarding flag, pinned peer keys | GetStorage | Device only (non-secret) |
+| Private key, retired private keys, backup wrapping key | Secure storage | Device only, excluded from OS backup |
+| Encrypted keyring (salt, nonce, ciphertext, KDF params, current public key) | `users/{uid}/private/keyBackup` | Owner only; server can't decrypt |
+| Backup "update pending" flag | GetStorage | Device only (non-secret) |
+| Session id, onboarding flag, pinned peer keys, last code-send time | GetStorage | Device only (non-secret) |
+| Email code hash (SHA-256 of uid:code), attempts, send times | `emailVerifications/{uid}` | Server only (default-deny); deleted on success or after 1 day |
+| Send counters keyed by SHA-256 of canonical email; global counter | `emailSendLimits/*` | Server only; deleted after 1 day |
 
 Push notifications: title = sender name, body = "New message". Payload holds only `senderId`, `chatId`. Lock-screen visibility `private`.
 
@@ -41,8 +57,10 @@ Logs: all logging goes through `logDebug` (no-op in release). No plaintext, uids
 ## Firestore rules summary
 
 - Default deny.
+- `verified()` (token `email_verified`) required for: other users' profiles, search, profile writes, chat create, chat update (except removal-only), message create, read receipts. Unverified users can only read/delete their own data.
 - `users/{uid}`: field allow-list + type/format checks; `createdAt` immutable; owner-only writes.
 - `users/{uid}/private/account`: owner only, field allow-list.
+- `users/{uid}/private/keyBackup`: owner read/delete; create/update needs `verified()`, exact field set, `v == 1`, hex salt (32) / nonce (24) / publicKey (64), ciphertext hex ≤ 8192, method-specific `kdf` bounds, `updatedAt == request.time`. Emulator-tested 22/22 (2026-12-08). **Not deployed.**
 - `chats/{a_b}`: membership from exact `chatId.split('_')`; participants must equal the id pair; field allow-list; legacy fields can only be kept or removed; `lastMsg` must be v2 ciphertext with `senderId` = caller; no deletes.
 - Per-user maps: `clearedAt`/`deletedAt` — only your own entry, only `request.time`. `unread` — your own entry only to 0; the peer's only +1. `lastTimestamp` — unchanged or `request.time`.
 - `messages`: create requires encrypted v2 shape, hex fields, `timestamp == request.time`, `status == {read:false}`; only the recipient can set `status.read = true`; no deletes.
@@ -143,3 +161,60 @@ Open (known limitations / follow-ups):
 - `url_launcher` adds no Android permissions; Data safety unchanged.
 - Policy claims checked against code: public profile fields (`_publicFields`), private doc (email, fcmToken, currentSessionId), FCM body "New message", backups disabled, Firestore in asia-south1.
 - Known gaps disclosed or tracked: unsalted SHA-256 `emailHash` lets anyone holding an email list test membership; no age gate (16+ policy) and no parental-consent flow for India DPDP 16–17.
+
+### 2026-12-08 — Email verification (v0.2 step 1)
+Branch `feature/email-verification`. Emulator E2E: 19/19 + cleanup 5/5 passed. `flutter analyze`: no new issues. `npm audit --omit=dev`: 0.
+
+ECC security-reviewer: no CRITICAL. Clean: client can't set `email_verified`; no rule path lets unverified users touch others' data or appear in search; no codes/emails in logs or responses; SMTP_PASS in Secret Manager, `*.local` and `node_modules` ignored; code compare is timing-safe and attempts counted in a transaction.
+
+Fixed:
+- H1 sender abuse → global cap 300 sends/day (`emailSendLimits/_global`, below Gmail's ~500/day so abuse can't get the sender suspended); per-address key now uses the canonical email (Gmail dots/+tags removed, googlemail → gmail).
+- M2 cleanup at scale → `timeoutSeconds: 540`, deletes in parallel chunks of 20, per-account errors logged and skipped.
+- M3 cleanup deleting recently used legacy accounts → requires both creation and last sign-in > 7 days ago; unparsable times count as recent.
+- Stale verification records → purged daily after 1 day.
+- `firebase.json` had no `functions` block (functions were never deployable) → added; `*.local` excluded from upload.
+
+ECC flutter-reviewer: BLOCK → fixed:
+- Wrong-code error wiped by the selection change (listener) → listener reacts to text changes only.
+- Offline after the server accepted the code → no message, unhandled exception → refresh moved to `refreshVerified()` (never throws); screen shows "verified, tap Continue"; all callable errors mapped.
+- No pickup of verification on another device → `WidgetsBindingObserver` re-checks on resume.
+- Reopening the app sent a new code (voiding the one being read) and cleared typed digits → last send time stored per uid; reused within 10 min; initial send never clears.
+- Buttons stuck disabled if sign-out/delete threw → `_leaving` reset in `finally`, error shown.
+- Fixed `.h` heights could shrink below 48 dp → `minHeight`/`minimumSize`.
+- `completeEmailVerification` double call lost the fresh-sign-in flag → in-flight + gate-state guard.
+
+Forgot password (added after the review, same branch):
+- `Authentication.sendPasswordReset` → Firebase Auth reset email. `user-not-found` swallowed; UI confirmation is identical for unknown addresses. Only the error code is logged.
+- Auth emulator test 9/9: squatter signs up with a victim's address → owner gets EMAIL_EXISTS → reset link → owner sets password; squatter's password stops working; link single-use. Completing a reset sets `emailVerified = true`.
+- Widget test (`test/forgot_password_sheet_test.dart`) 5/5: prefill, empty/invalid email blocked client-side, Cancel, 48 dp targets.
+- The Auth REST API still reveals whether an address exists (EMAIL_NOT_FOUND on reset, EMAIL_EXISTS on sign-up) to anyone calling it directly. Turn on **Email enumeration protection** (Firebase Console → Authentication → Settings) to close the reset/sign-in side; sign-up can't hide EMAIL_EXISTS.
+- Reset emails are unauthenticated: anyone can request one for any address, bounded by Firebase's own per-project quotas. App Check (below) would also cover this.
+
+Open (before launch):
+- **App Check not enforced.** Anyone with the public API key can create accounts and trigger code emails (bounded by the caps above). Needs `firebase_app_check` + Play Integrity in the app, then `enforceAppCheck: true` on both callables.
+- **Account squatting (M1).** Someone can register another person's address. Mitigated: the owner can reset the password from the "already exists" error (reset also verifies the email and revokes the squatter), sign in with Google, or wait for the 7-day cleanup.
+- Daily per-address quota is burned even when SMTP fails (only affects that address).
+- The code is in the email subject, so it shows in lock-screen previews (common practice; accepted).
+- Gmail SMTP is a launch stopgap: move to a transactional provider with a verified domain before real traffic.
+- 7-day deletion path not emulator-tested (Auth emulator can't backdate accounts); covered by code review only.
+
+### 2026-12-08 — Key backup (v0.2 step 2)
+Tests: crypto unit tests 17/17 (incl. pinned KDF known-answer values cross-checked in Node + Python), rules emulator 22/22, widget tests 5/5 (backup UI). `flutter analyze`: no new issues.
+
+ECC security-reviewer: no CRITICAL. Fixed:
+- HIGH: "Replace backup" on a device that couldn't open the old backup overwrote it with only the new key (old keys lost). → `enable()` reads the existing backup in the same transaction: opens it with the device's wrap and keeps all its keys; if it can't, throws `KeyBackupExistsException` and the UI asks for explicit confirmation ("Replace anyway") before discarding.
+- LOW: a newer-format backup made the device drop its wrap on re-seal → treated as "unsupported", local state kept.
+- MEDIUM (clipboard): copied recovery key auto-cleared after 60 s if unchanged; snackbar says so.
+
+ECC flutter-reviewer: gate flow confirmed (no loop/deadlock/double setup). Fixed:
+- HIGH: `Get.back()` with a snackbar open only closed the snackbar → save/restore stayed on screen and a second tap could overwrite the backup. Screens and dialogs now pop with `Navigator` (snackbars closed first).
+- Held fresh-sign-in flag cleared before the resumed setup succeeded → now cleared only once the gate is passed.
+- Key setup failing silently after the gate now keeps the skip choice (no re-prompt) and logs.
+- Radio cards merged into one announced control; loading text is a live region; `setState` after dispose in turn-off; non-offline errors no longer reported as "no connection"; restore screen could spin forever with no user.
+
+Accepted / open:
+- Passphrase KDF stays at the OWASP minimum (Argon2id 19 MiB, t=2): pure-Dart Argon2 at 64 MiB+ risks multi-second stalls / OOM on low-end phones. Mitigation: recovery key is the default and recommended; passphrase ≥12 chars + denylist. Anyone who takes over the Firebase account (e.g. via the reset email) can download the blob and guess offline — weak passphrases are the residual risk. Revisit with a native Argon2 or zxcvbn.
+- No FLAG_SECURE on the recovery-key screen (needs a native plugin); no Android 13 "sensitive" clip flag.
+- No Unicode (NFKC) normalisation of passphrases: the same phrase typed with a different keyboard/IME could fail to restore. Needs a normalisation package + format flag.
+- AAD doesn't bind method/salt/kdf (not exploitable: only the owner writes the doc and wrong params derive a wrong key). Plaintext length reveals the number of retired keys.
+- Service-level flows (enable / restore / re-seal against Firestore) are not automated-tested; covered by review + rules tests only. Run a manual device test before release.

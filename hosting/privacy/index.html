@@ -60,9 +60,10 @@
       <h3>Account</h3>
       <ul>
         <li><strong>Email address</strong>, from email sign-up or your Google account. Only you can read it.</li>
-        <li><strong>Password</strong>, if you use email sign-in. It is handled by Firebase Authentication. We never see or store it.</li>
+        <li><strong>Password</strong>, if you use email sign-in. It is handled by Firebase Authentication. We never see or store it. If you forget it, Firebase Authentication emails you a link to set a new one.</li>
         <li><strong>A one-way hash of your email</strong> (SHA-256). It lets people who already know your exact email address find you in search. It does not reveal your email to anyone who doesn't already know it.</li>
         <li><strong>A session identifier</strong>, so that one device at a time is signed in to your account.</li>
+        <li><strong>Email verification records</strong>, if you sign up with email. We email you a 6-digit code to confirm the address is yours. We store only a one-way hash of the code, deleted as soon as you use it, plus short-term counters that limit how many codes are sent. The counters are keyed to a hash of your email, not the email itself. These records are deleted within two days.</li>
       </ul>
 
       <h3>Profile (visible to other signed-in users)</h3>
@@ -70,6 +71,7 @@
         <li><strong>Username</strong>. You choose it; on first sign-in we may suggest one from your Google name or email. Other users can search for it.</li>
         <li><strong>Profile photo</strong>, if you set one. Either your Google profile photo, or a picture you pick from your gallery. A picked photo is shrunk on your phone to a small avatar before upload. The app only accesses the single picture you choose.</li>
         <li><strong>Public encryption key</strong>. Others need it to send you encrypted messages.</li>
+        <li><strong>Encrypted chat backup</strong>, only if you turn on Chat backup. It is a copy of your encryption keys, locked on your phone with a recovery key or passphrase that only you know. We can't unlock it. Only you can read or delete it.</li>
         <li>The date your account was created.</li>
       </ul>
 
@@ -88,7 +90,7 @@
 
       <h3>Stored only on your phone</h3>
       <ul>
-        <li>Your <strong>private encryption key</strong>, in Android's secure, hardware-backed storage. It never leaves your phone.</li>
+        <li>Your <strong>private encryption keys</strong>, in Android's secure, hardware-backed storage. They never leave your phone unencrypted.</li>
         <li>The keys of people you chat with, to warn you if someone's key changes.</li>
         <li>App settings, such as theme.</li>
       </ul>
@@ -103,6 +105,7 @@
       <p>Only to run KrushChat:</p>
       <ul>
         <li>to sign you in and keep your account secure;</li>
+        <li>to confirm you own the email address you sign up with;</li>
         <li>to let people find you and to show your profile;</li>
         <li>to deliver your encrypted messages and read receipts;</li>
         <li>to send new-message notifications;</li>
@@ -119,7 +122,7 @@
     <section id="share" aria-labelledby="share-heading">
       <h2 id="share-heading">5. Who we share it with</h2>
       <ul>
-        <li><strong>Google (Firebase)</strong> runs our backend as our service provider. This covers Authentication, Cloud Firestore (database), Cloud Messaging (notifications), Hosting (this website) and Google Sign-In. Google processes data on our behalf under the <a href="https://firebase.google.com/terms/data-processing-terms" rel="noopener">Firebase data processing terms</a>.</li>
+        <li><strong>Google (Firebase)</strong> runs our backend as our service provider. This covers Authentication, Cloud Firestore (database), Cloud Messaging (notifications), Hosting (this website), Cloud Functions and Google Sign-In. Sign-up verification codes are sent from our Gmail account, so Google also processes your email address and the code to deliver that email. Google processes data on our behalf under the <a href="https://firebase.google.com/terms/data-processing-terms" rel="noopener">Firebase data processing terms</a>.</li>
         <li><strong>Other KrushChat users</strong> see your username, photo and public key. The people you message receive your messages, which only their phone can decrypt.</li>
         <li><strong>Authorities</strong>, only if the law requires it. We can only provide what we hold, and message content is encrypted.</li>
       </ul>
@@ -140,12 +143,13 @@
         <li>The app warns you if a contact's encryption key changes.</li>
       </ul>
       <p>No system is perfectly secure. If a breach affects you, we'll tell you as required by law.</p>
-      <p>Your private key exists only on your phone and has no backup. If you lose your phone or reinstall the app, older messages can't be decrypted.</p>
+      <p>Without Chat backup, your private key exists only on your phone: if you lose it or reinstall the app, older messages can't be decrypted. With Chat backup, you can restore them using your recovery key or passphrase. If you lose that too, nobody, including us, can recover the backup.</p>
     </section>
 
     <section id="data-deletion" aria-labelledby="deletion-heading">
       <h2 id="deletion-heading">8. Retention and deletion</h2>
       <p>We keep your data while your account exists. Uninstalling the app does not delete your account.</p>
+      <p>If you sign up with email and never verify the address, we delete that account automatically after 7 days.</p>
 
       <h3>Delete your account</h3>
       <ul>
@@ -155,7 +159,7 @@
       </ul>
 
       <h3>What is deleted, immediately</h3>
-      <p>Your profile (username, photo, email, public key), every message you sent, chat previews you wrote, your notification token and session data, and your sign-in account. In-app deletion also erases your keys and KrushChat data on that phone.</p>
+      <p>Your profile (username, photo, email, public key), your encrypted chat backup, every message you sent, chat previews you wrote, your notification token and session data, and your sign-in account. In-app deletion also erases your keys and KrushChat data on that phone.</p>
 
       <h3>What is kept</h3>
       <ul>

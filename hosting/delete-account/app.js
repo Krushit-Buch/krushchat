@@ -33,6 +33,7 @@ import {
   deleteDoc,
   deleteField,
   setDoc,
+  serverTimestamp,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore-lite.js';
 
 const app = initializeApp({
@@ -199,7 +200,7 @@ async function deleteChatData(uid) {
   }
 }
 
-async function restore(uid, pub, priv) {
+async function restore(uid, pub, priv, keyBackup) {
   // A later step failed: put the profile back so the account keeps working.
   try {
     if (pub) {
@@ -207,6 +208,11 @@ async function restore(uid, pub, priv) {
       await setDoc(doc(db, 'users', uid), rest, { merge: true });
     }
     if (priv) await setDoc(doc(db, 'users', uid, 'private', 'account'), priv, { merge: true });
+    if (keyBackup) {
+      // rules: updatedAt must be server time
+      await setDoc(doc(db, 'users', uid, 'private', 'keyBackup'),
+        { ...keyBackup, updatedAt: serverTimestamp() });
+    }
   } catch {
     /* best effort; the app repairs the profile on next sign-in */
   }
@@ -223,19 +229,23 @@ els.deleteBtn.addEventListener('click', async () => {
 
   const publicRef = doc(db, 'users', uid);
   const privateRef = doc(db, 'users', uid, 'private', 'account');
+  const keyBackupRef = doc(db, 'users', uid, 'private', 'keyBackup');
   let pub = null;
   let priv = null;
+  let keyBackup = null;
   let dataTouched = false;
 
   try {
     pub = (await getDoc(publicRef)).data() ?? null;
     priv = (await getDoc(privateRef)).data() ?? null;
+    keyBackup = (await getDoc(keyBackupRef)).data() ?? null;
 
     dataTouched = true;
     els.status.textContent = 'Deleting your messages…';
     await deleteChatData(uid);
 
     els.status.textContent = 'Deleting your profile…';
+    await deleteDoc(keyBackupRef);
     await deleteDoc(privateRef);
     await deleteDoc(publicRef);
     await deleteChatData(uid); // catch a message sent from a phone meanwhile
@@ -244,6 +254,7 @@ els.deleteBtn.addEventListener('click', async () => {
     // A phone that is open could re-create the private doc (push token
     // refresh) after the deletes above. Delete both again right before the
     // Auth user disappears; after that the rules reject its writes.
+    await deleteDoc(keyBackupRef);
     await deleteDoc(privateRef);
     await deleteDoc(publicRef);
     await deleteUser(user);
@@ -257,7 +268,7 @@ els.deleteBtn.addEventListener('click', async () => {
       show(els.done);
       return;
     }
-    if (dataTouched) await restore(uid, pub, priv);
+    if (dataTouched) await restore(uid, pub, priv, keyBackup);
     els.status.textContent = '';
     const offline = e?.code === 'unavailable' || e?.code === 'auth/network-request-failed';
     showError(

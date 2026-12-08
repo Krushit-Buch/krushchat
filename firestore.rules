@@ -17,6 +17,13 @@ service cloud.firestore {
       return signedIn() && request.auth.uid == uid;
     }
 
+    // Email proven (Google accounts, or email/password after the code check
+    // in functions/email_verification.js). Needed to appear to or reach
+    // other users. Deleting your own data never needs it.
+    function verified() {
+      return signedIn() && request.auth.token.email_verified == true;
+    }
+
     function isHex64(v) {
       return v is string && v.matches('^[0-9a-f]{64}$');
     }
@@ -63,12 +70,13 @@ service cloud.firestore {
     // uid, username, usernameLower, emailHash, photoUrl, publicKey, createdAt
     // =========================================================================
     match /users/{uid} {
-      allow get: if signedIn();
+      // Own profile readable unverified (account deletion checks it).
+      allow get: if verified() || isOwner(uid);
       // Search only: capped page size, no bulk export of the user base.
-      allow list: if signedIn() && request.query.limit <= 20;
+      allow list: if verified() && request.query.limit <= 20;
 
-      allow create: if isOwner(uid) && validPublicProfile(uid) && createdAtOk();
-      allow update: if isOwner(uid) && validPublicProfile(uid) && createdAtOk();
+      allow create: if isOwner(uid) && verified() && validPublicProfile(uid) && createdAtOk();
+      allow update: if isOwner(uid) && verified() && validPublicProfile(uid) && createdAtOk();
       allow delete: if isOwner(uid);
 
       // -----------------------------------------------------------------------
@@ -91,7 +99,38 @@ service cloud.firestore {
                   && request.resource.data.currentSessionId.size() <= 64))
           && (!('onboardingDone' in request.resource.data)
               || request.resource.data.onboardingDone is bool);
+        // Encrypted key backup (lib/Services/key_backup_service.dart). The
+        // server only ever sees ciphertext; shape-checked so the doc can't be
+        // used as free storage.
+        allow create, update: if isOwner(uid) && verified()
+          && docId == 'keyBackup' && validKeyBackup();
         allow delete: if isOwner(uid);
+      }
+
+      function validKdf(k) {
+        return k is map && k.keys().hasOnly(['m', 't', 'p'])
+          && k.keys().hasAll(['m', 't', 'p'])
+          && k.m is int && k.m >= 19456 && k.m <= 262144
+          && k.t is int && k.t >= 1 && k.t <= 10
+          && k.p is int && k.p >= 1 && k.p <= 4;
+      }
+
+      function validKeyBackup() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['v', 'method', 'salt', 'kdf', 'nonce',
+                                 'ciphertext', 'publicKey', 'updatedAt'])
+          && d.keys().hasAll(['v', 'method', 'salt', 'nonce', 'ciphertext',
+                              'publicKey', 'updatedAt'])
+          && d.v == 1
+          && d.salt is string && d.salt.matches('^[0-9a-f]{32}$')
+          && d.nonce is string && d.nonce.matches('^[0-9a-f]{24}$')
+          && d.ciphertext is string && d.ciphertext.size() >= 32
+          && d.ciphertext.size() <= 8192
+          && d.ciphertext.matches('^[0-9a-f]+$')
+          && isHex64(d.publicKey)
+          && d.updatedAt == request.time
+          && ((d.method == 'passphrase' && validKdf(d.kdf))
+              || (d.method == 'recoveryKey' && !('kdf' in d)));
       }
     }
 
@@ -190,6 +229,15 @@ service cloud.firestore {
         return msgChanged || (!peerUnreadChanged && !tsChanged);
       }
 
+      // Only removes preview fields (account deletion by an account that was
+      // never verified, created before verification was required).
+      function removalOnly() {
+        let d = request.resource.data.diff(resource.data);
+        return d.addedKeys().size() == 0 && d.changedKeys().size() == 0
+          && d.removedKeys().hasOnly(['lastMsg', 'lastMessage',
+                                      'lastMessageCipher', 'lastMessageIv']);
+      }
+
       function validChatState(oldData) {
         let d = request.resource.data;
         return messageSideEffectsOk(oldData)
@@ -208,13 +256,14 @@ service cloud.firestore {
       allow get: if isMember();
       allow list: if signedIn() && request.auth.uid in resource.data.participants;
 
-      allow create: if isMember()
+      allow create: if isMember() && verified()
         && validParticipants(request.resource.data)
         && request.resource.data.keys().hasOnly(chatKeys())
         && validLastMsg(request.resource.data)
         && validChatState({});
 
       allow update: if isMember()
+        && (verified() || removalOnly())
         && validParticipants(request.resource.data)
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(chatKeys().concat(['lastMessage', 'lastMessageCipher',
@@ -250,10 +299,10 @@ service cloud.firestore {
         }
 
         allow read: if isMember();
-        allow create: if isMember() && validMessage(request.resource.data);
+        allow create: if isMember() && verified() && validMessage(request.resource.data);
 
         // Read receipts: only the recipient, only status.read -> true.
-        allow update: if isMember()
+        allow update: if isMember() && verified()
           && resource.data.senderId != request.auth.uid
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
           && request.resource.data.status == {'read': true};

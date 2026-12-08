@@ -8,13 +8,16 @@ KrushChat: 1:1 E2EE chat app. Flutter + GetX + Firebase (Auth, Firestore, FCM). 
 
 ## Current state
 
-- Branch `fix/bugs-and-security` (uncommitted; user commits/pushes manually).
+- Branch `feature/key-backup` (v0.2 step 2), created from `feature/email-verification` with step 1 still uncommitted in the tree ("Stack on step 1"). Nothing committed; user commits/pushes manually. Step 1 files are listed in the session scratchpad `step1-files.txt`.
+- Key backup built: crypto 17/17, rules emulator 22/22, widget tests 5/5 (27 tests total), ECC security + flutter reviews done and fixed. Rules **not deployed** (deploy with step 1's rules + hosting privacy text).
+- Previously: `feature/email-verification` (v0.2 step 1, uncommitted; user commits/pushes manually). `fix/bugs-and-security` was merged to `main` (PR #1).
+- Email verification built + emulator-tested (19/19 + 5/5), ECC-reviewed and fixed. **Nothing deployed.** Needs, in order: Blaze plan + $5 budget alert, Gmail 2-Step Verification + app password, `firebase functions:secrets:set SMTP_PASS`, then deploy functions + rules + hosting (privacy text) together.
 - `flutter analyze`: 0 errors, 0 warnings (10 pre-existing infos: file names, deprecated theme members).
 - ECC review done (flutter-reviewer + security-reviewer), then a confirmation pass: both PASS WITH NOTES. The one HIGH (key-init mutex race) and the low-cost notes were fixed after it; rules re-validated, analyze re-run.
 - Required docs present: prd, architecture, design, flow, project_context, security, play-store-checklist.
-- No automated tests (`test/` missing).
+- Tests: `test/forgot_password_sheet_test.dart`, `test/key_backup_crypto_test.dart`, `test/backup_setup_screen_test.dart`. Server/rules tests are emulator scripts kept outside the repo.
 - Firestore rules rewritten, validated and **deployed 2026-12-08**. Builds older than this branch can't send messages (v2 ciphertext required).
-- Cloud Function updated, **not deployed** (needs Blaze plan).
+- Cloud Functions (`onNewMessage`, email verification) **not deployed** (need Blaze). `firebase.json` had no `functions` block until 2026-12-08, so they were never deployable.
 
 ## Done (2026-12-08)
 
@@ -62,17 +65,29 @@ Release signing (2026-12-08):
 - versionCode/versionName now from pubspec (`0.1.0+1`).
 - Removed unused native `firebase-analytics` dependency (matches "no analytics" in Data safety). Verified via `releaseRuntimeClasspath`.
 
+Email verification (2026-12-08, branch `feature/email-verification`):
+- `functions/email_verification.js` (sendEmailCode, verifyEmailCode, cleanupUnverifiedAccounts), `firebase.json` functions block, rules `verified()`, `Services/email_verification_service.dart`, `Screens/verify_email_screen.dart`, AuthController gate, root gate in `main.dart`.
+- Privacy policy text updated locally (verification records, Gmail delivery, 7-day deletion, reset emails); not yet deployed.
+- Forgot password: `Screens/forgot_password_sheet.dart` (bottom sheet), `Authentication.sendPasswordReset`, links on the login screen. Auth emulator 9/9, widget tests 5/5 (`test/` created — first tests in the repo). Works on Spark; no deploy needed for the app side.
+- Emulator test scripts are in the session scratchpad only (not in repo).
+
+Key backup (2026-12-08, branch `feature/key-backup`):
+- `Services/key_backup_crypto.dart` (KDFs, seal/open, keyring), `Services/key_backup_service.dart` (doc, enable/restore/update/turn off, status), `EncryptionService` keyring (retired keys, `allowGenerate`, import/export), AuthController `keyRestore` gate, root gate in `main.dart`, `Screens/Backup/` (restore, setup, status, widgets), Profile › Security › Chat backup.
+- Rules: `private/keyBackup` (owner, verified, shape-checked). Deletion: app, web page, cleanup function.
+- Privacy policy text updated locally (encrypted chat backup); not deployed.
+
 Security: see `security.md` review log (rules rewrite, private doc split, HKDF+AAD, log sanitising, Android backup/cleartext hardening, search limits).
 
 ## Pending / next
 
 - Web deletion page **live** at `https://krushchat-47a67.web.app/delete-account` (deployed 2026-12-08). Support email: `krushchat.support@gmail.com`. Still to do: add the URL in Play Console; test a real sign-in + deletion with a throwaway account.
 - Release signing wired (`android/key.properties` → upload key). You still create the upload key and register SHA fingerprints in Firebase. See `release.md`.
-- v0.2 feature set requested (groups, ticks, reactions, edit/reply/delete, typing, group expense tracker, key backup, email verification). See `prd.md`. Open decisions: Blaze plan, email code vs link, key backup method, build order. Requires chat model v3 (current model and rules assume exactly 2 participants).
+- v0.2, one branch per step: (1) email verification — built, not deployed; (2) key backup — built, not deployed, needs a manual device test (enable → reinstall → restore; skip → restore later; replace); (3) chat model v3 + groups (cap 32); (4) message features; (5) group expense tracker. See `prd.md`, `architecture.md`.
+- Before launch: App Check (Play Integrity) + `enforceAppCheck` on callables; transactional email provider instead of Gmail SMTP; turn on Email enumeration protection and set the app name / sender name on the password-reset email template (Firebase Console → Authentication).
 - Privacy policy **live** at `https://krushchat-47a67.web.app/privacy` (2026-12-08). Names Krushit Buch as developer; minimum age 16+. In-app link: Profile → About → Privacy Policy (`url_launcher`). Still needed: enter the URL in Play Console. Data safety form still to fill. See `play-store-checklist.md`.
-- E2EE key backup / multi-device; safety-number verification.
+- Key backup follow-ups: FLAG_SECURE on the recovery-key screen, passphrase NFKC normalisation, stronger passphrase checks (zxcvbn) or native Argon2 with higher params. Safety-number verification.
 - Firebase App Check + API key restrictions.
-- Tests (crypto round-trip, rules emulator tests). Rules are validated for syntax only, not emulator-tested.
+- Tests: rules emulator scripts live outside the repo (scratchpad); key backup service flows have no automated test.
 - Rename screen files to snake_case (lint).
 - Old docs (`ARCHITECTURE_AND_FILE_STRUCTURE.md`, `FIREBASE_AND_DATABASE_SCHEMA.md`, etc.) are outdated; `architecture.md` wins.
 
@@ -80,7 +95,7 @@ Security: see `security.md` review log (rules rewrite, private doc split, HKDF+A
 
 - Users who haven't signed in since this change have no `usernameLower`/`emailHash` → not findable by search until they sign in once.
 - Users who haven't opened the app since keys existed have no `publicKey` → can't be messaged (explicit error).
-- Reinstall = new key; own old messages show "encrypted for a previous key".
+- Reinstall without chat backup = new key; old messages show "Restore your chat backup… to read it". With backup, restore at sign-in brings the same key back.
 
 ## Decisions log
 
@@ -96,3 +111,6 @@ Security: see `security.md` review log (rules rewrite, private doc split, HKDF+A
 - 2026-12-08: Web deletion is self-service (sign in + delete), with a manual email fallback.
 - 2026-12-08: Account deletion removes the user's SENT messages for both sides (user's choice); messages others sent are kept for them.
 - 2026-12-08: Navigation after auth changes is owned by the root gate in `main.dart`; screens never `offAll` past it.
+- 2026-12-08: v0.2 decisions: Blaze plan with $5 budget alert; email verification by 6-digit code (not link); key backup = user picks recovery key or passphrase; group cap 32; build order verification → key backup → chat v3 + groups → message features → expenses.
+- 2026-12-08: Verification email via Gmail SMTP (`krushchat.support@gmail.com`, app password in Secret Manager) until there is a domain; global cap 300/day. Unverified, profile-less password accounts deleted after 7 days of no use.
+- 2026-12-08: Key backup = 32-char Crockford recovery key (160 bits, HKDF) by default, or passphrase (Argon2id 19 MiB/t=2, ≥12 chars). Server stores only the AES-GCM-sealed keyring. Device caches the wrapping key to re-seal automatically. Restore offered at sign-in before any new key is created; skip allowed (restore later merges keys).
