@@ -113,8 +113,14 @@ class _LoginScreenState extends State<LoginScreen> {
                               controller: _usernameController,
                               labelText: 'Username',
                               icon: Icons.person_outline_rounded,
-                              validator: (v) =>
-                                  v!.isEmpty ? 'Enter a username' : null,
+                              validator: (v) {
+                                final name = v?.trim() ?? '';
+                                if (name.isEmpty) return 'Enter a username';
+                                if (name.length > 50) {
+                                  return 'Use 50 characters or fewer';
+                                }
+                                return null;
+                              },
                             ),
                             SizedBox(height: 16.h),
                           ],
@@ -338,14 +344,10 @@ class _LoginScreenState extends State<LoginScreen> {
           username: _usernameController.text.trim(),
         );
       }
-
-      if (user != null) {
-        await Authentication.saveFcmToken(user.uid);
-      }
     } catch (e) {
       if (mounted) {
         setState(() {
-          _errorMessage = 'Auth failed: ${e.toString()}';
+          _errorMessage = _authErrorMessage(e);
           _isLoading = false;
         });
       }
@@ -366,6 +368,31 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  /// Map auth errors to user-facing copy (cause + what to do). Raw exception
+  /// text is never shown.
+  String _authErrorMessage(Object e) {
+    if (e is FirebaseAuthException) {
+      switch (e.code) {
+        case 'invalid-credential':
+        case 'wrong-password':
+        case 'user-not-found':
+        case 'invalid-email':
+          return 'Email or password is incorrect. Check them and try again.';
+        case 'email-already-in-use':
+          return 'An account with this email already exists. Try signing in.';
+        case 'weak-password':
+          return 'Password is too weak. Use a longer password with letters and numbers.';
+        case 'too-many-requests':
+          return 'Too many attempts. Wait a few minutes and try again.';
+        case 'network-request-failed':
+          return 'No connection. Check your internet and try again.';
+        case 'user-disabled':
+          return 'This account has been disabled.';
+      }
+    }
+    return 'Something went wrong. Please try again.';
+  }
+
   Future<void> _signInWithGoogle() async {
     if (!mounted) return;
 
@@ -373,10 +400,6 @@ class _LoginScreenState extends State<LoginScreen> {
 
     try {
       final user = await Authentication.signInWithGoogle();
-
-      if (user != null) {
-        await Authentication.saveFcmToken(user.uid);
-      }
 
       if (mounted) {
         setState(() => _isLoading = false);

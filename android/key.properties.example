@@ -1,0 +1,7 @@
+# Copy to android/key.properties (git-ignored) and fill in.
+# Keep the keystore OUTSIDE the repo and back it up (password manager +
+# offline copy). Never commit key.properties or the .jks file.
+storeFile=/Users/YOU/keystores/krushchat-upload.jks
+storePassword=CHANGE_ME
+keyAlias=upload
+keyPassword=CHANGE_ME

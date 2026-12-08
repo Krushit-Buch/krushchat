@@ -1,9 +1,7 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
@@ -11,17 +9,21 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:krushchat/Screens/ChatListScreen.dart';
 import 'package:krushchat/Screens/LoginScren.dart';
 import 'package:krushchat/Screens/Onboarding/onboarding_screen.dart';
+import 'package:krushchat/Services/account_deletion_service.dart';
 import 'package:krushchat/controllers/auth_controller.dart';
-import 'package:krushchat/controllers/onboarding_controller.dart';
 
 import 'package:krushchat/theme/app_theme.dart';
 import 'package:krushchat/theme/theme_controller.dart';
 import 'package:krushchat/Services/notification_service.dart';
+import 'package:krushchat/utils/log.dart';
 import 'package:krushchat/widgets/krush_loader.dart';
 
+// Must be a top-level function with this pragma, otherwise it is tree-shaken
+// in release builds and background messages are dropped.
+@pragma('vm:entry-point')
 Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   await Firebase.initializeApp();
-  debugPrint('Background message: ${message.notification?.title}');
+  logDebug('Background message received');
 }
 
 Future<void> main() async {
@@ -38,6 +40,10 @@ Future<void> main() async {
 
   // Initialize Firebase first
   await Firebase.initializeApp();
+
+  // Finish an interrupted account deletion (local keys, Firestore cache)
+  // before anything reads Firestore.
+  await AccountDeletionService.finishPendingWipe();
 
   // v7 requirement: initialize GoogleSignIn.instance before any auth calls
   await GoogleSignIn.instance.initialize();
@@ -86,7 +92,7 @@ class MyApp extends StatelessWidget {
             }
             if (authCtrl.firebaseUser.value != null) {
               return authCtrl.isOnboardingDone.value
-                  ? ChatListScreen()
+                  ? const ChatListScreen()
                   : const OnboardingScreen();
             }
             return LoginScreen();

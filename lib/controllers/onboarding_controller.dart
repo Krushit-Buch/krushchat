@@ -3,8 +3,6 @@ import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
 
 class OnboardingController extends GetxController {
-  final _box = GetStorage();
-
   // Current page index
   final _page = 0.obs;
   int get page => _page.value;
@@ -39,9 +37,10 @@ class OnboardingController extends GetxController {
     _page.value = index;
   }
 
-  /// Mark onboarding complete for this specific Firebase uid.
-  void markComplete(String uid) {
-    _box.write('onboarding_$uid', true);
+  /// Mark onboarding complete on this device for a Firebase uid.
+  /// The server copy lives in `users/{uid}/private/account.onboardingDone`.
+  static void markDone(String uid) {
+    GetStorage().write('onboarding_$uid', true);
   }
 
   /// Check if onboarding has been completed for a given uid.

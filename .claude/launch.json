@@ -1,0 +1,18 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "hosting-emulator",
+      "runtimeExecutable": "firebase",
+      "runtimeArgs": [
+        "emulators:start",
+        "--only",
+        "hosting",
+        "--project",
+        "krushchat-47a67"
+      ],
+      "port": 5050,
+      "autoPort": false
+    }
+  ]
+}

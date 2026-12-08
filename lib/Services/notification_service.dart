@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -8,82 +9,108 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:get/get.dart';
 import 'package:krushchat/Screens/chatScreen.dart';
+import 'package:krushchat/Services/user_service.dart';
+import 'package:krushchat/controllers/auth_controller.dart';
 import 'package:krushchat/models/user_model.dart';
+import 'package:krushchat/utils/log.dart';
 
 // ════════════════════════════════════════════════════════════════════════════
 //  NotificationService
 //
-//  Current mode: Local-only (flutter_local_notifications)
-//    • FCM tokens are saved to Firestore so Cloud Functions can read them later.
-//    • Foreground messages trigger a local notification banner.
-//    • Tap-to-navigate works for foreground + background + terminated states.
-//
-//  When you upgrade to Firebase Blaze:
-//    1. Deploy functions/index.js (already written — see /functions/index.js).
-//    2. Set [_cloudFunctionsEnabled] = true below.
-//    3. Run: firebase deploy --only functions
-//  That's it — no other Flutter code changes required.
+//  • FCM token is stored in `users/{uid}/private/account.fcmToken`
+//    (owner-only). Cloud Functions read it with the Admin SDK.
+//  • Push payloads never contain message content: the server only knows
+//    ciphertext. Title = sender name, body = "New message".
+//  • Server-side push needs functions/index.js deployed (Blaze plan).
+//    Until then only foreground banners for FCM messages are shown.
 // ════════════════════════════════════════════════════════════════════════════
 
-/// Set to true after deploying Cloud Functions (Firebase Blaze plan required).
-const bool _cloudFunctionsEnabled = false;
-
-/// Owns the full FCM + local notification lifecycle.
-///
-/// Call [NotificationService.init] once in [main] after Firebase is ready.
-/// Call [NotificationService.saveToken] whenever a user signs in.
 class NotificationService {
   NotificationService._();
 
-  // ── Constants ──────────────────────────────────────────────────────────────
   static const _channelId = 'krushchat_messages';
   static const _channelName = 'Messages';
   static const _channelDesc = 'New message notifications from KrushChat';
 
-  // ── Singletons ─────────────────────────────────────────────────────────────
   static final _fcm = FirebaseMessaging.instance;
   static final _localNotif = FlutterLocalNotificationsPlugin();
 
-  // ── Public API ─────────────────────────────────────────────────────────────
+  static StreamSubscription<String>? _tokenRefreshSub;
 
-  /// Initialise FCM, local notifications, and all message listeners.
+  /// Initialise FCM, local notifications, and message listeners.
   /// Must be called after [Firebase.initializeApp].
   static Future<void> init() async {
     await _requestPermissions();
     await _setupLocalNotifications();
     await _setupFcmListeners();
-    await saveToken(); // Save token on every boot (handles token refresh)
   }
 
-  /// Persist the current FCM token to `users/{uid}.fcmToken` in Firestore.
-  ///
-  /// This is the token Cloud Functions will read to send push notifications.
-  /// Safe to call even when no user is signed in — silently no-ops.
+  /// Save the current FCM token for the signed-in user and keep it fresh.
+  /// Safe to call repeatedly; only one refresh listener is ever active.
   static Future<void> saveToken() async {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
 
     try {
       final token = await _fcm.getToken();
-      if (token == null) return;
+      if (token != null) await _writeToken(uid, token);
 
-      await FirebaseFirestore.instance.collection('users').doc(uid).set(
-        {'fcmToken': token},
-        SetOptions(merge: true),
-      );
-      debugPrint('✅ FCM token saved for $uid');
-
-      // Keep it fresh if the token rotates
-      _fcm.onTokenRefresh.listen((newToken) async {
-        await FirebaseFirestore.instance.collection('users').doc(uid).set(
-          {'fcmToken': newToken},
-          SetOptions(merge: true),
-        );
-        debugPrint('🔄 FCM token refreshed');
+      await _tokenRefreshSub?.cancel();
+      _tokenRefreshSub = _fcm.onTokenRefresh.listen((newToken) async {
+        final current = FirebaseAuth.instance.currentUser?.uid;
+        if (current == null) return;
+        await _writeToken(current, newToken);
+        logDebug('FCM token refreshed');
       });
     } catch (e) {
-      debugPrint('❌ FCM token save error: $e');
+      logDebug('FCM token save error (${e.runtimeType})');
     }
+  }
+
+  /// On explicit logout: clear the server token if it still belongs to this
+  /// device, then invalidate the local token.
+  static Future<void> removeToken(String uid) async {
+    try {
+      final token = await _fcm.getToken();
+      final ref = UserService.privateDoc(uid);
+      final stored = (await ref.get()).data()?['fcmToken'];
+      if (token != null && stored == token) {
+        await ref.set(
+          {'fcmToken': FieldValue.delete()},
+          SetOptions(merge: true),
+        );
+      }
+    } catch (e) {
+      logDebug('FCM token remove error (${e.runtimeType})');
+    }
+    await deleteLocalToken();
+  }
+
+  /// Invalidate this device's token without touching Firestore.
+  /// Remove notifications already shown (account deletion).
+  static Future<void> cancelShown() async {
+    try {
+      await _localNotif.cancelAll();
+    } catch (e) {
+      logDebug('Notification cancel error (${e.runtimeType})');
+    }
+  }
+
+  static Future<void> deleteLocalToken() async {
+    await _tokenRefreshSub?.cancel();
+    _tokenRefreshSub = null;
+    try {
+      await _fcm.deleteToken();
+    } catch (e) {
+      logDebug('FCM token delete error (${e.runtimeType})');
+    }
+  }
+
+  static Future<void> _writeToken(String uid, String token) async {
+    await UserService.privateDoc(uid).set(
+      {'fcmToken': token},
+      SetOptions(merge: true),
+    );
   }
 
   // ── Private helpers ────────────────────────────────────────────────────────
@@ -92,9 +119,8 @@ class NotificationService {
     await _fcm.requestPermission(alert: true, badge: true, sound: true);
 
     if (!kIsWeb && Platform.isAndroid) {
-      final androidPlugin = _localNotif
-          .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>();
+      final androidPlugin = _localNotif.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
       await androidPlugin?.requestNotificationsPermission();
     }
   }
@@ -112,7 +138,6 @@ class NotificationService {
       onDidReceiveNotificationResponse: _onNotificationTap,
     );
 
-    // Create the Android notification channel (idempotent)
     await _localNotif
         .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin>()
@@ -129,25 +154,14 @@ class NotificationService {
   }
 
   static Future<void> _setupFcmListeners() async {
-    // ── Foreground ────────────────────────────────────────────────────────────
-    // When [_cloudFunctionsEnabled] is true, FCM delivers the payload and the
-    // local banner below is still shown (Cloud Functions do the background
-    // delivery; local_notifications handles the foreground banner).
-    FirebaseMessaging.onMessage.listen((RemoteMessage message) {
-      debugPrint('📬 Foreground FCM: ${message.notification?.title}');
-      _showLocalNotification(message);
-    });
+    FirebaseMessaging.onMessage.listen(_showLocalNotification);
 
-    // ── Background tap (app was backgrounded, user tapped notification) ───────
     FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
-      debugPrint('🔔 Notification tapped (background): ${message.data}');
       _navigateToChat(message.data);
     });
 
-    // ── Terminated tap (app was closed, user tapped notification) ─────────────
     final initial = await _fcm.getInitialMessage();
     if (initial != null) {
-      debugPrint('🚀 App opened via notification: ${initial.data}');
       await Future.delayed(const Duration(milliseconds: 600));
       _navigateToChat(initial.data);
     }
@@ -159,21 +173,20 @@ class NotificationService {
     );
   }
 
-  /// Show a local banner for foreground messages.
-  /// The full data payload is JSON-encoded as the notification payload so
-  /// [_onNotificationTap] can reconstruct the navigation target.
+  /// Foreground banner. Only the sender id is carried in the tap payload.
   static Future<void> _showLocalNotification(RemoteMessage message) async {
     final notification = message.notification;
     if (notification == null) return;
 
-    // Encode the full data map so tap handler can navigate correctly
-    final payloadJson = jsonEncode(message.data);
+    final senderId = message.data['senderId'];
+    final payloadJson =
+        senderId is String ? jsonEncode({'senderId': senderId}) : null;
 
     await _localNotif.show(
       notification.hashCode,
       notification.title,
-      notification.body,
-      NotificationDetails(
+      'New message',
+      const NotificationDetails(
         android: AndroidNotificationDetails(
           _channelId,
           _channelName,
@@ -181,9 +194,9 @@ class NotificationService {
           importance: Importance.max,
           priority: Priority.high,
           icon: '@mipmap/ic_launcher',
-          styleInformation: BigTextStyleInformation(notification.body ?? ''),
+          visibility: NotificationVisibility.private,
         ),
-        iOS: const DarwinNotificationDetails(
+        iOS: DarwinNotificationDetails(
           presentAlert: true,
           presentBadge: true,
           presentSound: true,
@@ -193,42 +206,50 @@ class NotificationService {
     );
   }
 
-  /// Called when the user taps a local notification banner.
   static void _onNotificationTap(NotificationResponse response) {
     final payloadJson = response.payload;
     if (payloadJson == null || payloadJson.isEmpty) return;
-
     try {
       final data = jsonDecode(payloadJson) as Map<String, dynamic>;
       _navigateToChat(data);
     } catch (e) {
-      debugPrint('⚠️  Failed to decode notification payload: $e');
+      logDebug('Failed to decode notification payload (${e.runtimeType})');
     }
   }
 
-  /// Navigate to the relevant [ChatScreen] from an FCM data payload.
-  ///
-  /// Expected FCM data keys (set in Cloud Functions when on Blaze):
-  ///   - `senderId`   — UID of the message sender (required)
-  ///   - `senderName` — Display name (optional, falls back to 'Chat')
-  ///   - `senderPhoto`— Profile photo URL (optional)
-  static void _navigateToChat(Map<String, dynamic> data) {
-    final otherUserId = data['senderId'] as String?;
+  /// Open the chat with the sender. The profile is loaded from Firestore;
+  /// nothing from the push payload except the sender id is trusted.
+  static Future<void> _navigateToChat(Map<String, dynamic> data) async {
+    final otherUserId = data['senderId'];
+    final me = FirebaseAuth.instance.currentUser?.uid;
+    if (otherUserId is! String || otherUserId.isEmpty || me == null) return;
+    if (otherUserId == me) return;
 
-    if (otherUserId == null) {
-      debugPrint('⚠️  Notification missing senderId — cannot navigate');
-      return;
+    // Cold start from a notification: wait until the auth gate has finished
+    // setting up (profile, keys, session). Otherwise the chat route is pushed
+    // above a splash/onboarding screen and the session check may still sign
+    // this device out.
+    if (Get.isRegistered<AuthController>()) {
+      final auth = AuthController.to;
+      if (auth.isLoading.value) {
+        await auth.isLoading.stream
+            .firstWhere((loading) => !loading)
+            .timeout(const Duration(seconds: 20), onTimeout: () => true);
+      }
+      if (auth.firebaseUser.value?.uid != me || !auth.isOnboardingDone.value) {
+        return;
+      }
     }
 
-    final otherUser = UserModel(
-      uid: otherUserId,
-      username: (data['senderName'] as String?) ?? 'Chat',
-      photoUrl: data['senderPhoto'] as String?,
-    );
+    UserModel otherUser = UserModel(uid: otherUserId, username: 'Chat');
+    try {
+      final snap = await UserService.publicDoc(otherUserId).get();
+      final profile = snap.data();
+      if (profile != null) otherUser = UserModel.fromFirestore(profile);
+    } catch (e) {
+      logDebug('Notification profile load error (${e.runtimeType})');
+    }
 
-    Get.to(
-      () => ChatScreen(otherUser: otherUser),
-      preventDuplicates: true,
-    );
+    Get.to(() => ChatScreen(otherUser: otherUser), preventDuplicates: true);
   }
 }

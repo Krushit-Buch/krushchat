@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -6,14 +8,18 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:krushchat/Services/chat_service.dart';
 import 'package:krushchat/Services/encryption_service.dart';
+import 'package:krushchat/Services/user_service.dart';
+import 'package:krushchat/controllers/auth_controller.dart';
 import 'package:krushchat/theme/app_colors.dart';
+import 'package:krushchat/utils/log.dart';
+import 'package:krushchat/widgets/avatar_image.dart';
 import 'package:krushchat/widgets/krush_loader.dart';
 import '../models/user_model.dart';
 
 class ChatScreen extends StatefulWidget {
   final UserModel otherUser;
 
-  const ChatScreen({Key? key, required this.otherUser}) : super(key: key);
+  const ChatScreen({super.key, required this.otherUser});
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -28,18 +34,50 @@ class _ChatScreenState extends State<ChatScreen>
   final FocusNode _focusNode = FocusNode();
 
   bool _isTyping = false;
+  bool _isSending = false;
   late final AnimationController _sendBtnCtrl;
   late final Animation<double> _sendBtnScale;
 
-  String get _currentUserUid => _auth.currentUser!.uid;
-  String get _chatId {
-    final uids = [_currentUserUid, widget.otherUser.uid]..sort();
-    return '${uids[0]}_${uids[1]}';
-  }
+  // Peer key-change warning (trust on first use).
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _peerSub;
+  String? _changedPeerKey;
+
+  // Captured once: the screen may still rebuild for a frame after sign-out.
+  late final String _currentUserUid = _auth.currentUser?.uid ?? '';
+  late final String _chatId =
+      ChatService.chatIdFor(_currentUserUid, widget.otherUser.uid);
+
+  // Created once (not in build) so rebuilds don't resubscribe.
+  late final Stream<DocumentSnapshot<Map<String, dynamic>>> _peerDocStream =
+      UserService.publicDoc(widget.otherUser.uid).snapshots();
+  late final Stream<DocumentSnapshot<Map<String, dynamic>>> _chatDocStream =
+      _chatService.chatRef(_chatId).snapshots();
+  late final Stream<QuerySnapshot<Map<String, dynamic>>> _messagesStream =
+      _chatService
+          .chatRef(_chatId)
+          .collection('messages')
+          .orderBy('timestamp', descending: true)
+          .limit(100)
+          .snapshots();
 
   @override
   void initState() {
     super.initState();
+    _peerSub = UserService.publicDoc(widget.otherUser.uid).snapshots().listen(
+      (snap) {
+        final key = snap.data()?['publicKey'] as String?;
+        final changed = EncryptionService.instance
+            .hasPeerKeyChanged(widget.otherUser.uid, key);
+        final next = changed ? key : null;
+        if (mounted && next != _changedPeerKey) {
+          setState(() => _changedPeerKey = next);
+        }
+      },
+      onError: (Object e) => logDebug('Peer key listener error (${e.runtimeType})'),
+    );
+    // Reset my unread counter when the chat is opened.
+    _chatService.markMessagesAsRead(
+        chatId: _chatId, otherUid: widget.otherUser.uid);
     _sendBtnCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 200),
@@ -57,6 +95,7 @@ class _ChatScreenState extends State<ChatScreen>
 
   @override
   void dispose() {
+    _peerSub?.cancel();
     _messageController.dispose();
     _scrollController.dispose();
     _focusNode.dispose();
@@ -74,6 +113,16 @@ class _ChatScreenState extends State<ChatScreen>
         child: Column(
           children: [
             _buildAppBar(colors),
+            if (_changedPeerKey != null)
+              _KeyChangedBanner(
+                colors: colors,
+                name: widget.otherUser.username,
+                onAcknowledge: () {
+                  EncryptionService.instance.acceptPeerKey(
+                      widget.otherUser.uid, _changedPeerKey!);
+                  setState(() => _changedPeerKey = null);
+                },
+              ),
             Expanded(child: _buildMessageList(colors)),
             _buildInputDock(colors),
           ],
@@ -100,14 +149,10 @@ class _ChatScreenState extends State<ChatScreen>
           ),
         ],
       ),
-      child: StreamBuilder<DocumentSnapshot>(
-        stream: FirebaseFirestore.instance
-            .collection('users')
-            .doc(widget.otherUser.uid)
-            .snapshots(),
+      child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+        stream: _peerDocStream,
         builder: (context, snapshot) {
-          final data =
-              snapshot.data?.data() as Map<String, dynamic>?;
+          final data = snapshot.data?.data();
           final username =
               data?['username'] ?? widget.otherUser.username;
           final photoUrl = data?['photoUrl'] as String?;
@@ -169,30 +214,50 @@ class _ChatScreenState extends State<ChatScreen>
 
   // ── Message list ─────────────────────────────────────────────────────────────
   Widget _buildMessageList(AppColors colors) {
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('chats')
-          .doc(_chatId)
-          .collection('messages')
-          .orderBy('timestamp', descending: true)
-          .limit(100)
-          .snapshots(),
+    // Outer stream: chat doc, for my "clear chat" timestamp.
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _chatDocStream,
+      builder: (context, chatSnap) {
+        final clearedAt = ChatService.timestampFor(
+            chatSnap.data?.data()?['clearedAt'], _currentUserUid);
+        return _buildMessages(colors, clearedAt);
+      },
+    );
+  }
+
+  Widget _buildMessages(AppColors colors, Timestamp? clearedAt) {
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _messagesStream,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting &&
             !snapshot.hasData) {
           return const Center(child: KrushSpinner());
         }
 
-        if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+        // "Clear chat" is per user: hide messages at or before my clearedAt.
+        // Pending local writes have a null timestamp and are always shown.
+        final docs = (snapshot.data?.docs ?? const []).where((d) {
+          if (clearedAt == null) return true;
+          final ts = d.data()['timestamp'] as Timestamp?;
+          return ts == null || ts.compareTo(clearedAt) > 0;
+        }).toList();
+
+        if (docs.isEmpty) {
           return _buildEmptyConversation(colors);
         }
 
-        final docs = snapshot.data!.docs;
-
-        // Mark unread messages as read
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _chatService.markMessagesAsRead(chatId: _chatId);
+        // Only hit Firestore when there is something to mark as read.
+        final hasUnreadIncoming = docs.any((d) {
+          final m = d.data();
+          return m['senderId'] != _currentUserUid &&
+              (m['status'] as Map?)?['read'] != true;
         });
+        if (hasUnreadIncoming) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _chatService.markMessagesAsRead(
+                chatId: _chatId, otherUid: widget.otherUser.uid);
+          });
+        }
 
         return ListView.builder(
           controller: _scrollController,
@@ -200,7 +265,7 @@ class _ChatScreenState extends State<ChatScreen>
           padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 16.h),
           itemCount: docs.length,
           itemBuilder: (context, index) {
-            final data = docs[index].data() as Map<String, dynamic>;
+            final data = docs[index].data();
             final isMe = data['senderId'] == _currentUserUid;
 
             // Show date separator if previous message was a different day
@@ -208,8 +273,7 @@ class _ChatScreenState extends State<ChatScreen>
             if (index == docs.length - 1) {
               showDate = true;
             } else {
-              final prev =
-                  docs[index + 1].data() as Map<String, dynamic>;
+              final prev = docs[index + 1].data();
               final currTs = (data['timestamp'] as Timestamp?)?.toDate();
               final prevTs = (prev['timestamp'] as Timestamp?)?.toDate();
               if (currTs != null && prevTs != null) {
@@ -231,10 +295,13 @@ class _ChatScreenState extends State<ChatScreen>
                 ],
                 if (showDate) _DateDivider(data['timestamp'], colors),
                 _MessageBubble(
+                  key: ValueKey(docs[index].id),
                   data: data,
                   isMe: isMe,
                   colors: colors,
                   otherUser: widget.otherUser,
+                  chatId: _chatId,
+                  cacheId: docs[index].reference.path,
                 ),
               ],
             );
@@ -322,6 +389,11 @@ class _ChatScreenState extends State<ChatScreen>
                 controller: _messageController,
                 focusNode: _focusNode,
                 maxLines: null,
+                // Keyboard must not learn from private message text.
+                enableIMEPersonalizedLearning: false,
+                inputFormatters: [
+                  LengthLimitingTextInputFormatter(ChatService.maxMessageLength),
+                ],
                 keyboardType: TextInputType.multiline,
                 textInputAction: TextInputAction.newline,
                 style: TextStyle(
@@ -402,20 +474,27 @@ class _ChatScreenState extends State<ChatScreen>
 
   Future<void> _sendMessage() async {
     final text = _messageController.text.trim();
-    if (text.isEmpty) return;
-
-    final uids = [_currentUserUid, widget.otherUser.uid]..sort();
-    final chatId = '${uids[0]}_${uids[1]}';
-
-    HapticFeedback.lightImpact();
+    if (text.isEmpty || _isSending) return;
     _messageController.clear();
+    await _send(text);
+  }
+
+  /// Sends [text]. On failure the text is put back in the input and the
+  /// snackbar's Retry re-sends this exact text (not whatever is typed later).
+  Future<void> _send(String text, {bool isRetry = false}) async {
+    if (_isSending) return;
+    HapticFeedback.lightImpact();
+    _isSending = true;
 
     try {
       await _chatService.sendMessage(
-        chatId: chatId,
         receiverId: widget.otherUser.uid,
         content: text,
       );
+      // A successful retry: drop the restored copy so it isn't sent twice.
+      if (isRetry && _messageController.text.trim() == text) {
+        _messageController.clear();
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_scrollController.hasClients) {
           _scrollController.animateTo(
@@ -426,10 +505,29 @@ class _ChatScreenState extends State<ChatScreen>
         }
       });
     } catch (e) {
-      debugPrint('Send error: $e');
+      logDebug('Send error (${e.runtimeType})');
+      if (!mounted) return;
+      // Give the user their text back so nothing is lost.
+      if (_messageController.text.isEmpty) {
+        _messageController.text = text;
+        _messageController.selection =
+            TextSelection.collapsed(offset: text.length);
+      }
+      final reason = e is ChatSendException
+          ? e.message
+          : 'Check your connection and try again.';
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to send: $e')),
+        SnackBar(
+          content: Text('Message not sent. $reason'),
+          behavior: SnackBarBehavior.floating,
+          action: SnackBarAction(
+            label: 'Retry',
+            onPressed: () => _send(text, isRetry: true),
+          ),
+        ),
       );
+    } finally {
+      _isSending = false;
     }
   }
 }
@@ -437,44 +535,57 @@ class _ChatScreenState extends State<ChatScreen>
 // ─────────────────────────────────────────────────────────────────────────────
 // Message bubble
 // ─────────────────────────────────────────────────────────────────────────────
-class _MessageBubble extends StatelessWidget {
+class _MessageBubble extends StatefulWidget {
   final Map<String, dynamic> data;
   final bool isMe;
   final AppColors colors;
   final UserModel otherUser;
+  final String chatId;
+  final String cacheId;
 
   const _MessageBubble({
+    super.key,
     required this.data,
     required this.isMe,
     required this.colors,
     required this.otherUser,
+    required this.chatId,
+    required this.cacheId,
   });
 
-  Future<String> _getDecryptedContent() async {
-    final bool isEncrypted = data['encrypted'] == true;
-    final String rawContent = data['content'] ?? '';
-    final String? iv = data['iv'] as String?;
+  @override
+  State<_MessageBubble> createState() => _MessageBubbleState();
+}
 
-    if (!isEncrypted || iv == null) {
-      return rawContent;
+class _MessageBubbleState extends State<_MessageBubble> {
+  late Future<DecryptResult> _decrypted;
+
+  @override
+  void initState() {
+    super.initState();
+    _decrypted = _decrypt();
+  }
+
+  Future<DecryptResult> _decrypt() {
+    final myUid = FirebaseAuth.instance.currentUser?.uid;
+    if (myUid == null) {
+      return Future.value(const DecryptResult.fail(DecryptError.failed));
     }
-
-    final currentUid = FirebaseAuth.instance.currentUser?.uid;
-    if (currentUid == null) return rawContent;
-
-    final sharedSecret = await EncryptionService.instance
-        .getSharedSecret(currentUid, otherUser.uid);
-    if (sharedSecret == null) {
-      return '[Unable to decrypt message]';
-    }
-
-    final decrypted = await EncryptionService.instance
-        .decryptText(rawContent, iv, sharedSecret);
-    return decrypted ?? '[Decryption Failed]';
+    return EncryptionService.instance.decryptMessage(
+      data: widget.data,
+      chatId: widget.chatId,
+      myUid: myUid,
+      peerUid: widget.otherUser.uid,
+      cacheId: widget.cacheId,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final data = widget.data;
+    final isMe = widget.isMe;
+    final colors = widget.colors;
+    final otherUser = widget.otherUser;
     final ts = (data['timestamp'] as Timestamp?) ?? Timestamp.now();
     final timeStr = _formatTime(ts);
     final bool isEncrypted = data['encrypted'] == true;
@@ -538,14 +649,53 @@ class _MessageBubble extends StatelessWidget {
                     : CrossAxisAlignment.start,
                 children: [
                   // Message content
-                  FutureBuilder<String>(
-                    future: _getDecryptedContent(),
+                  FutureBuilder<DecryptResult>(
+                    future: _decrypted,
+                    initialData:
+                        EncryptionService.instance.cachedResult(widget.cacheId),
                     builder: (context, snapshot) {
-                      final displayText = snapshot.data ?? 'Decrypting…';
+                      final result = snapshot.data;
+                      final baseColor =
+                          isMe ? Colors.white : colors.textPrimary;
+                      if (result == null) {
+                        return Text(
+                          'Decrypting…',
+                          style: TextStyle(
+                            color: baseColor.withAlpha(180),
+                            fontSize: 14.sp,
+                            height: 1.4,
+                          ),
+                        );
+                      }
+                      if (!result.isOk) {
+                        // Icon + text, not colour alone.
+                        return Semantics(
+                          label: result.displayText,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.lock_outline_rounded,
+                                  size: 14.r, color: baseColor.withAlpha(200)),
+                              SizedBox(width: 6.w),
+                              Flexible(
+                                child: Text(
+                                  result.displayText,
+                                  style: TextStyle(
+                                    color: baseColor.withAlpha(220),
+                                    fontSize: 13.sp,
+                                    fontStyle: FontStyle.italic,
+                                    height: 1.4,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }
                       return Text(
-                        displayText,
+                        result.text ?? '',
                         style: TextStyle(
-                          color: isMe ? Colors.white : colors.textPrimary,
+                          color: baseColor,
                           fontSize: 14.sp,
                           height: 1.4,
                         ),
@@ -700,11 +850,12 @@ class _ChatAvatar extends StatelessWidget {
     final bgColor =
         HSLColor.fromAHSL(1, hue.toDouble(), 0.55, 0.45).toColor();
 
+    final image = avatarImageProvider(photoUrl);
     return CircleAvatar(
       radius: radius,
       backgroundColor: bgColor,
-      backgroundImage: photoUrl != null ? NetworkImage(photoUrl!) : null,
-      child: photoUrl == null
+      backgroundImage: image,
+      child: image == null
           ? Text(
               initials,
               style: TextStyle(
@@ -725,28 +876,92 @@ class _SelfAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final user = FirebaseAuth.instance.currentUser;
-    final initial = (user?.displayName?.isNotEmpty == true
-            ? user!.displayName!
-            : (user?.email ?? 'Me'))[0]
-        .toUpperCase();
+    return Obx(() {
+      final auth = AuthController.to;
+      final name = auth.myUsername.value;
+      final initial = name.isNotEmpty ? name[0].toUpperCase() : 'M';
+      final image = avatarImageProvider(auth.myPhotoUrl.value);
 
-    return CircleAvatar(
-      radius: 14.r,
-      backgroundColor: colors.primary.withAlpha(30),
-      backgroundImage: user?.photoURL != null
-          ? NetworkImage(user!.photoURL!)
-          : null,
-      child: user?.photoURL == null
-          ? Text(
-              initial,
-              style: TextStyle(
-                color: colors.primary,
-                fontWeight: FontWeight.w700,
-                fontSize: 12.sp,
+      return CircleAvatar(
+        radius: 14.r,
+        backgroundColor: colors.primary.withAlpha(30),
+        backgroundImage: image,
+        child: image == null
+            ? Text(
+                initial,
+                style: TextStyle(
+                  color: colors.primary,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12.sp,
+                ),
+              )
+            : null,
+      );
+    });
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Security key changed banner
+// ─────────────────────────────────────────────────────────────────────────────
+class _KeyChangedBanner extends StatelessWidget {
+  final AppColors colors;
+  final String name;
+  final VoidCallback onAcknowledge;
+
+  const _KeyChangedBanner({
+    required this.colors,
+    required this.name,
+    required this.onAcknowledge,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      liveRegion: true,
+      container: true,
+      child: Container(
+        width: double.infinity,
+        margin: EdgeInsets.fromLTRB(12.w, 10.h, 12.w, 0),
+        padding: EdgeInsets.fromLTRB(14.w, 10.h, 6.w, 10.h),
+        decoration: BoxDecoration(
+          color: colors.error.withAlpha(22),
+          borderRadius: BorderRadius.circular(12.r),
+          border: Border.all(color: colors.error.withAlpha(90)),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.gpp_maybe_rounded, size: 20.r, color: colors.error),
+            SizedBox(width: 10.w),
+            Expanded(
+              child: Text(
+                '$name\'s security key changed. This happens when they '
+                'reinstall KrushChat or sign in on a new phone. If you '
+                'didn\'t expect this, confirm with them before sharing '
+                'anything sensitive.',
+                style: TextStyle(
+                  fontSize: 12.sp,
+                  height: 1.4,
+                  color: colors.textPrimary,
+                ),
               ),
-            )
-          : null,
+            ),
+            SizedBox(width: 4.w),
+            // TextButton keeps a 48dp minimum touch target.
+            TextButton(
+              onPressed: onAcknowledge,
+              child: Text(
+                'OK',
+                style: TextStyle(
+                  color: colors.error,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13.sp,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KrushChat Privacy Policy</title>
+  <meta name="description" content="How KrushChat collects, uses, stores and deletes your data.">
+  <link rel="stylesheet" href="/delete-account/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <main class="page doc" id="main">
+    <header class="brand">
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H8l-4 4V6a2 2 0 0 1 2-2z"/>
+      </svg>
+      <span class="brand-name">KrushChat</span>
+    </header>
+
+    <h1>Privacy Policy</h1>
+    <p class="lead">Effective 8 December 2026</p>
+
+    <section class="card" aria-labelledby="summary-heading">
+      <h2 id="summary-heading">In short</h2>
+      <ul class="list list-kept">
+        <li><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12l5 5L19 7"/></svg>Your messages are end-to-end encrypted. We store only encrypted text and can't read it.</li>
+        <li><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12l5 5L19 7"/></svg>No ads, no analytics, no tracking. We don't sell or rent your data.</li>
+        <li><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12l5 5L19 7"/></svg>We collect only what the app needs to work: your account, profile, encrypted messages and a notification token.</li>
+        <li><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12l5 5L19 7"/></svg><span>You can delete your account and data at any time, in the app or <a href="/delete-account">on the web</a>.</span></li>
+      </ul>
+    </section>
+
+    <nav class="card toc" aria-labelledby="toc-heading">
+      <h2 id="toc-heading">Contents</h2>
+      <ol>
+        <li><a href="#who">Who we are</a></li>
+        <li><a href="#collect">What we collect</a></li>
+        <li><a href="#use">How we use it</a></li>
+        <li><a href="#notifications">Notifications</a></li>
+        <li><a href="#share">Who we share it with</a></li>
+        <li><a href="#storage">Where it is stored</a></li>
+        <li><a href="#security">How we protect it</a></li>
+        <li><a href="#data-deletion">Retention and deletion</a></li>
+        <li><a href="#rights">Your rights</a></li>
+        <li><a href="#children">Children</a></li>
+        <li><a href="#changes">Changes to this policy</a></li>
+        <li><a href="#contact">Contact</a></li>
+      </ol>
+    </nav>
+
+    <section id="who" aria-labelledby="who-heading">
+      <h2 id="who-heading">1. Who we are</h2>
+      <p>KrushChat is a private one-to-one messaging app for Android, published by Krushit Buch ("we", "us"). Krushit Buch is responsible for your data in KrushChat. This policy explains what data the app and its backend handle, and why. It applies to the KrushChat app and to this website.</p>
+      <p>Questions or requests: <a href="mailto:krushchat.support@gmail.com">krushchat.support@gmail.com</a>.</p>
+    </section>
+
+    <section id="collect" aria-labelledby="collect-heading">
+      <h2 id="collect-heading">2. What we collect</h2>
+
+      <h3>Account</h3>
+      <ul>
+        <li><strong>Email address</strong>, from email sign-up or your Google account. Only you can read it.</li>
+        <li><strong>Password</strong>, if you use email sign-in. It is handled by Firebase Authentication. We never see or store it.</li>
+        <li><strong>A one-way hash of your email</strong> (SHA-256). It lets people who already know your exact email address find you in search. It does not reveal your email to anyone who doesn't already know it.</li>
+        <li><strong>A session identifier</strong>, so that one device at a time is signed in to your account.</li>
+      </ul>
+
+      <h3>Profile (visible to other signed-in users)</h3>
+      <ul>
+        <li><strong>Username</strong>. You choose it; on first sign-in we may suggest one from your Google name or email. Other users can search for it.</li>
+        <li><strong>Profile photo</strong>, if you set one. Either your Google profile photo, or a picture you pick from your gallery. A picked photo is shrunk on your phone to a small avatar before upload. The app only accesses the single picture you choose.</li>
+        <li><strong>Public encryption key</strong>. Others need it to send you encrypted messages.</li>
+        <li>The date your account was created.</li>
+      </ul>
+
+      <h3>Messages and chats</h3>
+      <ul>
+        <li><strong>Message content</strong> is encrypted on your phone before it is sent. Our servers store only the encrypted text.</li>
+        <li>For each message we also store: who sent it, who it is for, the encryption key identifiers used, when it was sent, and whether it was read.</li>
+        <li>For each chat we store: the two participants' account IDs, the latest message (encrypted) and its sender, timestamps, unread counts, and when either person cleared or removed the chat.</li>
+      </ul>
+
+      <h3>Device and technical data</h3>
+      <ul>
+        <li><strong>Push notification token</strong> (Firebase Cloud Messaging), so we can notify you of new messages.</li>
+        <li>Google's services process your <strong>IP address</strong> and basic device information when the app connects to them. This is needed to deliver the service and protect it from abuse.</li>
+      </ul>
+
+      <h3>Stored only on your phone</h3>
+      <ul>
+        <li>Your <strong>private encryption key</strong>, in Android's secure, hardware-backed storage. It never leaves your phone.</li>
+        <li>The keys of people you chat with, to warn you if someone's key changes.</li>
+        <li>App settings, such as theme.</li>
+      </ul>
+      <p>The app opts out of Android cloud backups, so this data is not copied to backups.</p>
+
+      <h3>What we don't collect</h3>
+      <p>No contacts, location, phone number, microphone, camera, advertising ID, browsing history, or analytics or crash data.</p>
+    </section>
+
+    <section id="use" aria-labelledby="use-heading">
+      <h2 id="use-heading">3. How we use it</h2>
+      <p>Only to run KrushChat:</p>
+      <ul>
+        <li>to sign you in and keep your account secure;</li>
+        <li>to let people find you and to show your profile;</li>
+        <li>to deliver your encrypted messages and read receipts;</li>
+        <li>to send new-message notifications;</li>
+        <li>to answer requests you send us.</li>
+      </ul>
+      <p>We don't use your data for advertising, profiling, or training AI models.</p>
+    </section>
+
+    <section id="notifications" aria-labelledby="notifications-heading">
+      <h2 id="notifications-heading">4. Notifications</h2>
+      <p>A new-message notification shows the sender's username and the text "New message". It <strong>never</strong> contains message content. Notifications are delivered through Firebase Cloud Messaging. You can turn them off in Android settings.</p>
+    </section>
+
+    <section id="share" aria-labelledby="share-heading">
+      <h2 id="share-heading">5. Who we share it with</h2>
+      <ul>
+        <li><strong>Google (Firebase)</strong> runs our backend as our service provider. This covers Authentication, Cloud Firestore (database), Cloud Messaging (notifications), Hosting (this website) and Google Sign-In. Google processes data on our behalf under the <a href="https://firebase.google.com/terms/data-processing-terms" rel="noopener">Firebase data processing terms</a>.</li>
+        <li><strong>Other KrushChat users</strong> see your username, photo and public key. The people you message receive your messages, which only their phone can decrypt.</li>
+        <li><strong>Authorities</strong>, only if the law requires it. We can only provide what we hold, and message content is encrypted.</li>
+      </ul>
+      <p>We don't sell, rent or trade your data, and we don't share it with advertisers or data brokers.</p>
+    </section>
+
+    <section id="storage" aria-labelledby="storage-heading">
+      <h2 id="storage-heading">6. Where it is stored</h2>
+      <p>The database is hosted on Google Cloud in Mumbai, India. Google's sign-in, notification and hosting services may process data in other countries, including the United States.</p>
+    </section>
+
+    <section id="security" aria-labelledby="security-heading">
+      <h2 id="security-heading">7. How we protect it</h2>
+      <ul>
+        <li>End-to-end encryption for messages (X25519 key agreement, AES-256-GCM).</li>
+        <li>All connections use encrypted HTTPS/TLS.</li>
+        <li>Database access rules let each user read only their own private data and their own chats.</li>
+        <li>The app warns you if a contact's encryption key changes.</li>
+      </ul>
+      <p>No system is perfectly secure. If a breach affects you, we'll tell you as required by law.</p>
+      <p>Your private key exists only on your phone and has no backup. If you lose your phone or reinstall the app, older messages can't be decrypted.</p>
+    </section>
+
+    <section id="data-deletion" aria-labelledby="deletion-heading">
+      <h2 id="deletion-heading">8. Retention and deletion</h2>
+      <p>We keep your data while your account exists. Uninstalling the app does not delete your account.</p>
+
+      <h3>Delete your account</h3>
+      <ul>
+        <li>In the app: <strong>Profile → Delete account</strong>.</li>
+        <li>On the web: <a href="/delete-account">krushchat-47a67.web.app/delete-account</a>.</li>
+        <li>If you can't sign in: email <a href="mailto:krushchat.support@gmail.com?subject=KrushChat%20account%20deletion">krushchat.support@gmail.com</a> from your account's email address. We delete it within 30 days and confirm by email.</li>
+      </ul>
+
+      <h3>What is deleted, immediately</h3>
+      <p>Your profile (username, photo, email, public key), every message you sent, chat previews you wrote, your notification token and session data, and your sign-in account. In-app deletion also erases your keys and KrushChat data on that phone.</p>
+
+      <h3>What is kept</h3>
+      <ul>
+        <li>Messages other people sent you stay in their chat history. They are encrypted, so we can't read them.</li>
+        <li>The other person's chat record stays, so their history keeps working. It holds your account ID (a random identifier, not your name or email), unread counts and timestamps.</li>
+      </ul>
+      <p>We don't keep backups of deleted accounts. Google may keep limited service logs for a short period as part of operating Firebase.</p>
+    </section>
+
+    <section id="rights" aria-labelledby="rights-heading">
+      <h2 id="rights-heading">9. Your rights</h2>
+      <p>You can change your username and photo in the app, and delete your account at any time. Depending on where you live, you may also have the right to:</p>
+      <ul>
+        <li>access a copy of your data;</li>
+        <li>correct or erase it;</li>
+        <li>withdraw consent;</li>
+        <li>complain to your data protection authority.</li>
+      </ul>
+      <p>Laws that give these rights include the EU/UK GDPR and India's Digital Personal Data Protection Act, 2023. Email us to use them. We reply within 30 days.</p>
+    </section>
+
+    <section id="children" aria-labelledby="children-heading">
+      <h2 id="children-heading">10. Children</h2>
+      <p>You must be at least 16 years old to use KrushChat. Where the law where you live sets a higher age (for example, India treats everyone under 18 as a child), you need a parent's or guardian's consent to use it. If we learn that an account belongs to someone under 16, or was created without the consent the law requires, we delete it.</p>
+    </section>
+
+    <section id="changes" aria-labelledby="changes-heading">
+      <h2 id="changes-heading">11. Changes to this policy</h2>
+      <p>If this policy changes, we'll update it here and change the effective date. For significant changes, we'll also tell you in the app.</p>
+    </section>
+
+    <section id="contact" aria-labelledby="contact-heading">
+      <h2 id="contact-heading">12. Contact</h2>
+      <p>Email <a href="mailto:krushchat.support@gmail.com">krushchat.support@gmail.com</a>.</p>
+    </section>
+
+    <footer class="footer">KrushChat · <a href="/delete-account">Delete your account</a></footer>
+  </main>
+</body>
+</html>
