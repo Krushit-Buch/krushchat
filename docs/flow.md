@@ -2,14 +2,48 @@
 
 ## Auth
 1. Login screen → `Authentication.login/register/signInWithGoogle` → `AuthController.beginSignIn` (marks a fresh sign-in).
-2. `authStateChanges` → `AuthController._handleAuthChanged`: refresh the token, call `ensureProfile` (create/repair the profile, strip non-allow-listed fields), `initKeyPair`, read the private doc, start the session, attach the profile listener, save the FCM token.
-3. Root gate (`main.dart`): loading → splash; signed in + onboarded → chat list; signed in → onboarding; else → login.
+2. `authStateChanges` → `AuthController._handleAuthChanged`: refresh the token, call `ensureProfile` (create/repair the profile, strip non-allow-listed fields), key restore gate (below), `initKeyPair(allowGenerate)`, retry a pending backup update, read the private doc, start the session, attach the profile listener, save the FCM token.
+3. Root gate (`main.dart`): loading → splash; signed in + email unverified → verify email; key restore pending → restore chats; signed in + onboarded → chat list; signed in → onboarding; else → login.
+
+## Forgot password
+1. Login (sign-in mode) → "Forgot password?" under the password field, or "Reset password" in the error banner when sign-up says the email already exists.
+2. Bottom sheet, email prefilled from the login form → `Authentication.sendPasswordReset` → Firebase emails a reset link (Firebase template, not our SMTP).
+3. Same "If an account exists for …" confirmation for known and unknown addresses (`user-not-found` is swallowed).
+4. User sets a new password on Firebase's action page → signs in. Completing a reset also marks the email verified, so a squatted address is recovered without the code screen; the squatter's session is revoked.
+
+## Email verification (email/password sign-up)
+1. Register → Firebase creates the Auth user → `_handleAuthChanged` sees an unverified password account → stops before profile/keys/session, holds the fresh-sign-in flag + username, sets `needsEmailVerification`.
+2. `VerifyEmailScreen` opens → `sendEmailCode` (60 s cooldown; reopening the app inside the cooldown keeps the earlier code silently).
+3. User types/pastes/autofills the code → auto-submit → `verifyEmailCode`. Wrong → "N tries left"; 5 wrong / expired → ask for a new code.
+4. Success → server sets `emailVerified` → client forces a token refresh (rules read `email_verified` from the token) → `completeEmailVerification` resumes step 2 of Auth (profile, keys, session) → onboarding.
+5. "Use a different email" → deletes the new Auth user if it has no profile, else signs out. "Sign out" → login.
+6. Never verified → account deleted by the daily cleanup after 7 days.
+7. Google sign-in skips all of this (already verified).
 4. Sign-out: remove this device's FCM token → sign out. The auth listener pops to the root, clears keys and resets state.
+
+## Chat backup
+**Turn on** (Profile › Security › Chat backup):
+1. Status screen says "off" → Turn on → choose Recovery key (recommended) or Passphrase.
+2. Recovery key: key shown (8 groups of 4) + Copy → "I've saved it" checkbox → Turn on backup. Nothing is uploaded before the checkbox, so a backup never exists that the user couldn't open.
+3. Passphrase: enter + confirm (inline errors: too short, edge spaces, repetitive, common, mismatch) → Turn on ("Securing your keys…", Argon2id ~0.1–1 s).
+4. Keyring sealed → transaction write → wrap saved on device → "Chat backup is on".
+
+**Restore at sign-in (new phone / reinstall):**
+1. After the email gate + `ensureProfile`: device has a key → skip. Else fetch `private/keyBackup` from the server.
+2. Backup exists → `RestoreKeyScreen` (field matches the backup's method). Wrong secret → inline "doesn't unlock your backup". Success → keys imported (same public key) → sign-in resumes (session, onboarding/chat list).
+3. "I don't have my recovery key" → confirm dialog (new key, contacts see a key change, restore later possible) → new key.
+4. Check failed (offline) → Try again / Continue without backup / Sign out.
+
+**Later:**
+- Status "needs attention": this device's key isn't in the backup. Device holds the wrap → Update backup. Otherwise → Restore older messages (merges keys, re-seals) or Replace with a new backup (warning: old-only keys are dropped).
+- Change secret / switch method → Replace (new salt, new secret; the old one stops working).
+- Turn off → confirm → server doc + device wrap deleted.
+- Messages for a key the device lacks show "Restore your chat backup (Profile › Chat backup) to read it."
 
 ## Account deletion
 1. Profile → Danger zone → Delete account → screen lists what is deleted.
 2. Confirm: password (email accounts) or Google re-sign-in. Wrong password → inline error, nothing deleted.
-3. Delete own sent messages + own chat previews → private doc → public doc → Auth user (signs out; gate shows login) → local keys/prefs, Google grant.
+3. Delete own sent messages + own chat previews → key backup doc → private doc → public doc → Auth user (signs out; gate shows login) → local keys (current + retired), backup wrap, prefs, Google grant.
 4. Snackbar "Account deleted". The other person sees "Deleted account"; sending to it fails with a clear message.
 
 ## Web account deletion

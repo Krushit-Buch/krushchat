@@ -80,6 +80,19 @@ class Authentication {
     }
   }
 
+  /// Sends Firebase's password reset email. Completes normally for an
+  /// unknown address too, so the app never reveals whether an account
+  /// exists. Throws [FirebaseAuthException] for other errors.
+  static Future<void> sendPasswordReset(String email) async {
+    try {
+      await _auth.sendPasswordResetEmail(email: email.trim());
+    } on FirebaseAuthException catch (e) {
+      if (e.code == 'user-not-found') return;
+      logDebug('Password reset failed: ${e.code}');
+      rethrow;
+    }
+  }
+
   /// Explicit sign-out: removes this device's push token from the account so
   /// it stops receiving notifications, then signs out.
   static Future<void> logout() async {

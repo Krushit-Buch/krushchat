@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:krushchat/Services/encryption_service.dart';
+import 'package:krushchat/Services/key_backup_service.dart';
 import 'package:krushchat/Services/notification_service.dart';
 import 'package:krushchat/Services/user_service.dart';
 import 'package:krushchat/utils/log.dart';
@@ -57,10 +58,12 @@ class AccountDeletionException implements Exception {
 ///   * every message the user sent (for both participants) and any chat
 ///     preview (`lastMsg` / legacy fields) written by them
 ///   * `users/{uid}/private/account` (email, FCM token, session, onboarding)
+///   * `users/{uid}/private/keyBackup` (encrypted chat key backup)
 ///   * `users/{uid}` (username, photo, public key, email hash)
 ///   * the Firebase Auth account
-///   * on this device: E2EE keys, session id, onboarding flag, peer key pins,
-///     FCM token, Google sign-in grant
+///   * on this device: E2EE keys (current and retired), backup wrapping key,
+///     session id, onboarding flag, peer key pins, FCM token, Google sign-in
+///     grant
 ///
 /// Kept: messages the OTHER person sent (their data) and the chat document
 /// with the participant id, so the other person keeps their side.
@@ -94,6 +97,7 @@ class AccountDeletionService {
 
     Map<String, dynamic>? publicBackup;
     Map<String, dynamic>? privateBackup;
+    Map<String, dynamic>? keyBackup;
     var dataTouched = false;
 
     try {
@@ -105,6 +109,7 @@ class AccountDeletionService {
       // Kept in memory only, to put the profile back if a later step fails.
       publicBackup = (await UserService.publicDoc(uid).get()).data();
       privateBackup = (await UserService.privateDoc(uid).get()).data();
+      keyBackup = (await KeyBackupService.docRef(uid).get()).data();
 
       // Let queued offline sends land first so the sweep catches them.
       await _db
@@ -120,6 +125,7 @@ class AccountDeletionService {
       //    private doc.
       onStep?.call(DeletionStep.profile);
       await NotificationService.deleteLocalToken();
+      await KeyBackupService.docRef(uid).delete();
       await UserService.privateDoc(uid).delete();
       await UserService.publicDoc(uid).delete();
 
@@ -144,7 +150,7 @@ class AccountDeletionService {
         return;
       }
       if (dataTouched) {
-        await _restore(uid, publicBackup, privateBackup);
+        await _restore(uid, publicBackup, privateBackup, keyBackup);
         throw AccountDeletionException(
             code == 'network-request-failed' || code == 'unavailable'
                 ? DeletionError.network
@@ -198,6 +204,7 @@ class AccountDeletionService {
     String uid,
     Map<String, dynamic>? publicBackup,
     Map<String, dynamic>? privateBackup,
+    Map<String, dynamic>? keyBackup,
   ) async {
     await GetStorage().remove(_pendingWipeKey);
     try {
@@ -209,6 +216,13 @@ class AccountDeletionService {
       if (privateBackup != null) {
         final priv = Map<String, dynamic>.of(privateBackup)..remove('fcmToken');
         await UserService.privateDoc(uid).set(priv, SetOptions(merge: true));
+      }
+      if (keyBackup != null) {
+        // updatedAt must be server time (rules).
+        await KeyBackupService.docRef(uid).set({
+          ...keyBackup,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
       }
       await NotificationService.saveToken();
     } catch (e) {
@@ -283,6 +297,7 @@ class AccountDeletionService {
   static Future<void> _clearLocalData(String uid) async {
     try {
       await EncryptionService.instance.deleteLocalKeys(uid);
+      await KeyBackupService.deleteLocalData(uid);
     } catch (e) {
       logDebug('Local key wipe error (${e.runtimeType})');
     }

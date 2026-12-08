@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
+import 'package:krushchat/Screens/Backup/chat_backup_screen.dart';
 import 'package:krushchat/Screens/Profile/delete_account_screen.dart';
 import 'package:krushchat/Services/authentication.dart';
 import 'package:krushchat/controllers/auth_controller.dart';
@@ -44,6 +45,15 @@ class ProfileScreen extends StatelessWidget {
           SizedBox(height: AppTheme.spacingSm.h),
           _SettingsCard(colors: colors, children: [
             _ThemeTile(colors: colors),
+          ]),
+
+          SizedBox(height: AppTheme.spacingLg.h),
+
+          // ── Security section ─────────────────────────────────────────────────
+          _SectionLabel(label: 'SECURITY', colors: colors),
+          SizedBox(height: AppTheme.spacingSm.h),
+          _SettingsCard(colors: colors, children: [
+            _ChatBackupTile(colors: colors),
           ]),
 
           SizedBox(height: AppTheme.spacingLg.h),
@@ -497,6 +507,51 @@ class _PrivacyPolicyTile extends StatelessWidget {
         semanticLabel: 'Opens in browser',
       ),
       onTap: _open,
+    );
+  }
+}
+
+// ── Chat Backup Tile ────────────────────────────────────────────────────────────
+
+class _ChatBackupTile extends StatelessWidget {
+  final AppColors colors;
+
+  const _ChatBackupTile({required this.colors});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      contentPadding: EdgeInsets.symmetric(
+        horizontal: AppTheme.spacingMd.w,
+        vertical: AppTheme.spacingXs.h,
+      ),
+      leading: _SettingsIcon(
+        icon: Icons.cloud_sync_outlined,
+        colors: colors,
+      ),
+      title: Text(
+        'Chat backup',
+        style: TextStyle(
+          fontFamily: 'Inter',
+          fontSize: 15.sp,
+          fontWeight: FontWeight.w500,
+          color: colors.textPrimary,
+        ),
+      ),
+      subtitle: Text(
+        'Keep your chats readable on a new phone',
+        style: TextStyle(
+          fontFamily: 'Inter',
+          fontSize: 12.sp,
+          color: colors.textSecondary,
+        ),
+      ),
+      trailing: Icon(
+        Icons.chevron_right_rounded,
+        color: colors.textSecondary,
+        size: 20.sp,
+      ),
+      onTap: () => Get.to(() => const ChatBackupScreen()),
     );
   }
 }

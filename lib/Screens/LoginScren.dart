@@ -4,6 +4,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:get/get.dart';
+import 'package:krushchat/Screens/forgot_password_sheet.dart';
 import 'package:krushchat/Services/authentication.dart';
 import 'package:krushchat/theme/app_colors.dart';
 import 'package:krushchat/widgets/krush_loader.dart';
@@ -23,6 +24,7 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _isLoading = false;
   bool _obscurePassword = true;
   String? _errorMessage;
+  String? _errorCode; // Firebase code behind _errorMessage, if any
 
   @override
   Widget build(BuildContext context) {
@@ -158,7 +160,20 @@ class _LoginScreenState extends State<LoginScreen> {
                         setState(() => _obscurePassword = !_obscurePassword),
                   ),
                 ),
-                SizedBox(height: 24.h),
+                if (_isLogin)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: _isLoading ? null : _openPasswordReset,
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                      ),
+                      child: const Text('Forgot password?'),
+                    ),
+                  )
+                else
+                  SizedBox(height: 16.h),
+                SizedBox(height: 8.h),
 
                 // ── Error banner ──────────────────────────────────────────
                 AnimatedSize(
@@ -180,23 +195,46 @@ class _LoginScreenState extends State<LoginScreen> {
                               width: 1,
                             ),
                           ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.error_outline_rounded,
-                                color: appColors.error,
-                                size: 18,
-                              ),
-                              SizedBox(width: 8.w),
-                              Expanded(
-                                child: Text(
-                                  _errorMessage!,
-                                  style: textTheme.bodySmall?.copyWith(
-                                    color: appColors.error,
-                                  ),
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Icon(
+                                      Icons.error_outline_rounded,
+                                      color: appColors.error,
+                                      size: 18,
+                                    ),
+                                    SizedBox(width: 8.w),
+                                    Expanded(
+                                      child: Text(
+                                        _errorMessage!,
+                                        style: textTheme.bodySmall?.copyWith(
+                                          color: appColors.error,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ),
-                            ],
+                                // Someone may have signed up with this
+                                // address: resetting proves ownership.
+                                if (_errorCode == 'email-already-in-use')
+                                  Align(
+                                    alignment: Alignment.centerRight,
+                                    child: TextButton(
+                                      onPressed: _isLoading
+                                          ? null
+                                          : _openPasswordReset,
+                                      style: TextButton.styleFrom(
+                                        minimumSize: const Size(48, 48),
+                                      ),
+                                      child: const Text('Reset password'),
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ),
                         )
                       : const SizedBox.shrink(),
@@ -316,8 +354,14 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() {
       _isLogin = !_isLogin;
       _errorMessage = null;
+      _errorCode = null;
       if (_isLogin) _usernameController.clear();
     });
+  }
+
+  void _openPasswordReset() {
+    FocusScope.of(context).unfocus();
+    showForgotPasswordSheet(context, email: _emailController.text);
   }
 
   // ── Auth handlers (unchanged logic) ────────────────────────────────────────
@@ -328,6 +372,7 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() {
       _isLoading = true;
       _errorMessage = null;
+      _errorCode = null;
     });
 
     User? user;
@@ -348,6 +393,7 @@ class _LoginScreenState extends State<LoginScreen> {
       if (mounted) {
         setState(() {
           _errorMessage = _authErrorMessage(e);
+          _errorCode = e is FirebaseAuthException ? e.code : null;
           _isLoading = false;
         });
       }
@@ -379,7 +425,8 @@ class _LoginScreenState extends State<LoginScreen> {
         case 'invalid-email':
           return 'Email or password is incorrect. Check them and try again.';
         case 'email-already-in-use':
-          return 'An account with this email already exists. Try signing in.';
+          return 'An account with this email already exists. Sign in, or '
+              'reset the password if this email is yours.';
         case 'weak-password':
           return 'Password is too weak. Use a longer password with letters and numbers.';
         case 'too-many-requests':

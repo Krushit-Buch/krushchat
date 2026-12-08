@@ -8,11 +8,24 @@ import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:krushchat/Services/account_deletion_service.dart';
+import 'package:krushchat/Services/email_verification_service.dart';
 import 'package:krushchat/Services/encryption_service.dart';
+import 'package:krushchat/Services/key_backup_service.dart';
 import 'package:krushchat/Services/notification_service.dart';
 import 'package:krushchat/Services/user_service.dart';
 import 'package:krushchat/controllers/onboarding_controller.dart';
 import 'package:krushchat/utils/log.dart';
+
+/// Sign-in held before this device creates an E2EE key.
+enum KeyRestoreGate {
+  none,
+
+  /// No key on this device and a chat backup exists: offer to restore it.
+  needed,
+
+  /// Couldn't check for a backup (offline): retry or continue without.
+  checkFailed,
+}
 
 class AuthController extends GetxController {
   static AuthController get to => Get.find<AuthController>();
@@ -23,6 +36,14 @@ class AuthController extends GetxController {
   final Rx<User?> firebaseUser = Rx<User?>(null);
   final RxBool isLoading = true.obs;
   final RxBool isOnboardingDone = false.obs;
+
+  /// Email/password account whose address isn't verified yet. Nothing is set
+  /// up (profile, keys, session, push token) until it is.
+  final RxBool needsEmailVerification = false.obs;
+
+  /// Held before key setup so a backup can be restored first. Creating a
+  /// new key first would make contacts see a key change for nothing.
+  final Rx<KeyRestoreGate> keyRestore = KeyRestoreGate.none.obs;
 
   /// Live copy of the signed-in user's public profile fields.
   final RxnString myPhotoUrl = RxnString();
@@ -38,6 +59,15 @@ class AuthController extends GetxController {
   bool _freshSignIn = false;
   String? _pendingUsername;
   int _authGeneration = 0;
+
+  // Sign-in held at the email verification gate, resumed once verified.
+  bool _heldFresh = false;
+  String? _heldUsername;
+  bool _completingVerification = false;
+  bool _resumingKeyGate = false;
+
+  // User chose "continue without restoring" for this uid.
+  String? _skipRestoreUid;
 
   @override
   void onInit() {
@@ -64,6 +94,61 @@ class AuthController extends GetxController {
     _pendingUsername = null;
   }
 
+  /// Resumes the sign-in held at the verification gate. Called by
+  /// VerifyEmailScreen after the code was accepted (token already refreshed).
+  Future<void> completeEmailVerification() async {
+    final user = _auth.currentUser;
+    // Only once, and only while held at the gate: a second call would run
+    // setup again without the held fresh-sign-in flag.
+    if (_completingVerification || !needsEmailVerification.value) return;
+    if (user == null || EmailVerificationService.needsVerification(user)) {
+      return;
+    }
+    _completingVerification = true;
+    try {
+      _freshSignIn = _heldFresh;
+      _pendingUsername = _heldUsername;
+      _heldFresh = false;
+      _heldUsername = null;
+      // Shows the splash right away (isLoading), then onboarding / chats.
+      await _handleAuthChanged(user);
+    } finally {
+      _completingVerification = false;
+    }
+  }
+
+  /// The backup was restored (keys are on the device): continue sign-in.
+  Future<void> completeKeyRestore() => _resumeFromKeyGate();
+
+  /// Re-check for a backup after the check failed (e.g. was offline).
+  Future<void> retryKeyRestoreCheck() => _resumeFromKeyGate();
+
+  /// Continue without restoring: this device creates a new key. The backup
+  /// can still be restored later from Profile › Chat backup.
+  Future<void> skipKeyRestore() {
+    _skipRestoreUid = _auth.currentUser?.uid;
+    return _resumeFromKeyGate();
+  }
+
+  Future<void> _resumeFromKeyGate() async {
+    final user = _auth.currentUser;
+    if (_resumingKeyGate ||
+        keyRestore.value == KeyRestoreGate.none ||
+        user == null) {
+      return;
+    }
+    _resumingKeyGate = true;
+    try {
+      // Held flags are cleared once the gate is passed, not here, so a
+      // failed re-run can be retried without losing the fresh sign-in.
+      _freshSignIn = _heldFresh;
+      _pendingUsername = _heldUsername;
+      await _handleAuthChanged(user);
+    } finally {
+      _resumingKeyGate = false;
+    }
+  }
+
   Future<void> _handleAuthChanged(User? user) async {
     final generation = ++_authGeneration;
     _cancelSubscriptions();
@@ -79,6 +164,11 @@ class AuthController extends GetxController {
       myPhotoUrl.value = null;
       myUsername.value = '';
       isOnboardingDone.value = false;
+      needsEmailVerification.value = false;
+      keyRestore.value = KeyRestoreGate.none;
+      _skipRestoreUid = null;
+      _heldFresh = false;
+      _heldUsername = null;
       isLoading.value = false;
       return;
     }
@@ -97,11 +187,49 @@ class AuthController extends GetxController {
       if (await _accountGone(user, generation)) return;
       if (generation != _authGeneration) return;
 
+      // Unverified email: no profile (so not searchable), no keys, no
+      // session. Firestore rules enforce the same. _accountGone's reload has
+      // refreshed emailVerified.
+      if (EmailVerificationService.needsVerification(user)) {
+        _heldFresh = fresh;
+        _heldUsername = pendingName;
+        needsEmailVerification.value = true;
+        return;
+      }
+      needsEmailVerification.value = false;
+
       // Make sure Firestore has the new auth token before the first write.
       if (fresh) await user.getIdToken(true);
 
       await UserService.ensureProfile(user, preferredName: pendingName);
-      await EncryptionService.instance.initKeyPair(user.uid);
+
+      // No key on this device yet: offer the chat backup before creating
+      // one. Devices that have a key skip this without a network call.
+      if (_skipRestoreUid != user.uid) {
+        final check = await KeyBackupService.checkRestoreNeeded(user.uid);
+        if (generation != _authGeneration) return;
+        if (check != RestoreCheck.notNeeded) {
+          _heldFresh = fresh;
+          _heldUsername = pendingName;
+          keyRestore.value = check == RestoreCheck.needed
+              ? KeyRestoreGate.needed
+              : KeyRestoreGate.checkFailed;
+          return;
+        }
+      }
+      keyRestore.value = KeyRestoreGate.none;
+      _heldFresh = false;
+      _heldUsername = null;
+      await EncryptionService.instance
+          .initKeyPair(user.uid, allowGenerate: true);
+      if (EncryptionService.instance.myPublicKeyHex == null) {
+        // Secure storage failed; sending shows "keys not ready". Keep the
+        // skip choice so the next sign-in run doesn't ask again.
+        logDebug('E2EE: no key after setup');
+      } else {
+        _skipRestoreUid = null;
+      }
+      unawaited(KeyBackupService.retryPending(user.uid));
 
       final private = await UserService.readPrivate(user.uid) ?? {};
       if (generation != _authGeneration) return;
