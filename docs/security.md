@@ -1,6 +1,6 @@
 # Security
 
-Last updated: 2026-12-08 (branch `feature/key-backup`, stacked on `feature/email-verification`).
+Last updated: 2026-12-09 (legacy plaintext cleanup, branch `fix/firebase-version-mismatch`).
 
 ## Threat model
 
@@ -218,3 +218,24 @@ Accepted / open:
 - No Unicode (NFKC) normalisation of passphrases: the same phrase typed with a different keyboard/IME could fail to restore. Needs a normalisation package + format flag.
 - AAD doesn't bind method/salt/kdf (not exploitable: only the owner writes the doc and wrong params derive a wrong key). Plaintext length reveals the number of retired keys.
 - Service-level flows (enable / restore / re-seal against Firestore) are not automated-tested; covered by review + rules tests only. Run a manual device test before release.
+
+2026-12-09 iOS manual test:
+- Legacy plaintext messages (`encrypted: false`, written by pre-E2EE builds) still sit in Firestore and render in the app. Contradicts the privacy policy ("we store only encrypted text") and the Play data-safety answer. → Addressed below (cleanup script built; **production run pending**).
+
+### 2026-12-09 — Legacy plaintext cleanup
+Decision (user): **delete**, not redact. Rules already block new plaintext.
+- `functions/scripts/purge_legacy_plaintext.js` (Admin SDK, run by hand; excluded from functions deploy via `firebase.json` ignore). Targets: `chats/*/messages/*` with `encrypted == false` (doc deleted); chat-doc `lastMessage` (legacy plaintext preview) and `lastMsg` with `encrypted == false` (field deleted). Kept: v2 messages and `lastMsg`, v1 `lastMessageCipher`/`lastMessageIv`.
+- Dry run by default; writes need `--apply --confirm <projectId>`. Queries use `select()` so message content is never downloaded; output is chat ids + counts only. `--deep` reports (never deletes) messages with a missing/non-boolean `encrypted` flag.
+- Collection-group query needs a COLLECTION_GROUP index on `messages.encrypted` (not created by default); `--scan auto` falls back to per-chat queries (auto-indexed). No index deploy needed.
+- Preview fields are re-checked in a transaction before deletion, so a v2 `lastMsg` written after the scan is never removed. BulkWriter failures are counted, not fatal; permanent codes not retried. Post-apply re-scan must report 0 or exit code is 1.
+- Emulator-tested (synthetic seed, 13 docs): dry runs (group, per-chat, `--deep`) wrote nothing and printed no content; `--apply` without/with wrong `--confirm` → exit 2, no writes; apply removed exactly 6 messages + 2 previews and nothing else; re-run is a no-op. ECC security-reviewer: no blockers; fixed its MEDIUM (unhandled BulkWriter rejections) and LOW (preview check-then-act race). Confirmed no current code writes `lastMessage`.
+- App: `decryptMessage` no longer renders `encrypted == false` content → `DecryptError.legacyPlaintext` ("This message was sent before encryption and has been removed."; chat list "Message removed"). Stale cache or tampered docs can't surface plaintext. Test `test/legacy_plaintext_test.dart`.
+- Not covered: the production run (owner runs it, needs Application Default Credentials); devices' offline Firestore cache keeps old plaintext until the listener syncs the deletes (the app no longer displays it). Unread counters aren't adjusted for deleted unread messages (reset when the chat is opened).
+- iOS config: `GoogleService-Info.plist` committed like `google-services.json` — client API key is a project identifier, not a secret; API key restrictions still pending.
+
+### 2026-12-09 — iOS test fixes (search, chat bar, edit profile, onboarding)
+- Search chat matches are filtered on the client from chats already loaded; no new query, no new data exposed.
+- Edit profile writes only `username`/`usernameLower`/`photoUrl` via existing `UserService` helpers; rules already enforce 1–50 char names, the public-field allow-list and the photo size cap. Photo is downscaled to 192 px before upload. Errors logged by type only.
+- Onboarding backfill writes `private/account.onboardingDone: true` (owner-only, bool-checked in rules). Local `onboarding_pending_<uid>` flag in GetStorage is a non-sensitive bool.
+- Leaks: `EditProfileScreen` disposes its text controller (listener goes with it); no new streams.
+- `flutter analyze`: 0 errors/warnings (10 old infos). Tests 28/28.

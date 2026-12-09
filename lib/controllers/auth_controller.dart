@@ -201,7 +201,11 @@ class AuthController extends GetxController {
       // Make sure Firestore has the new auth token before the first write.
       if (fresh) await user.getIdToken(true);
 
-      await UserService.ensureProfile(user, preferredName: pendingName);
+      final profileExisted = await UserService.ensureProfile(
+        user,
+        preferredName: pendingName,
+      );
+      if (!profileExisted) OnboardingController.markPending(user.uid);
 
       // No key on this device yet: offer the chat backup before creating
       // one. Devices that have a key skip this without a network call.
@@ -220,8 +224,10 @@ class AuthController extends GetxController {
       keyRestore.value = KeyRestoreGate.none;
       _heldFresh = false;
       _heldUsername = null;
-      await EncryptionService.instance
-          .initKeyPair(user.uid, allowGenerate: true);
+      await EncryptionService.instance.initKeyPair(
+        user.uid,
+        allowGenerate: true,
+      );
       if (EncryptionService.instance.myPublicKeyHex == null) {
         // Secure storage failed; sending shows "keys not ready". Keep the
         // skip choice so the next sign-in run doesn't ask again.
@@ -235,9 +241,26 @@ class AuthController extends GetxController {
       if (generation != _authGeneration) return;
 
       final remoteDone = private['onboardingDone'] == true;
-      if (remoteDone) OnboardingController.markDone(user.uid);
+      // Accounts set up before the server flag existed have a profile but no
+      // flag. Treat them as onboarded unless this device created the profile
+      // and the user hasn't finished onboarding yet.
+      final legacyDone =
+          !remoteDone &&
+          profileExisted &&
+          !OnboardingController.isPending(user.uid);
+      if (remoteDone || legacyDone) OnboardingController.markDone(user.uid);
+      if (legacyDone) {
+        unawaited(
+          UserService.privateDoc(user.uid)
+              .set({'onboardingDone': true}, SetOptions(merge: true))
+              .catchError(
+                (Object e) =>
+                    logDebug('Onboarding backfill error (${e.runtimeType})'),
+              ),
+        );
+      }
       isOnboardingDone.value =
-          remoteDone || OnboardingController.isDone(user.uid);
+          remoteDone || legacyDone || OnboardingController.isDone(user.uid);
 
       final stillSignedIn = await _initSession(
         user,
@@ -273,7 +296,11 @@ class AuthController extends GetxController {
     } catch (_) {
       return false;
     }
-    const signOutOnly = {'user-disabled', 'user-token-expired', 'invalid-user-token'};
+    const signOutOnly = {
+      'user-disabled',
+      'user-token-expired',
+      'invalid-user-token',
+    };
     if (code != 'user-not-found' && !signOutOnly.contains(code)) return false;
 
     // Never act for a user that is no longer the current one.
@@ -305,10 +332,9 @@ class AuthController extends GetxController {
       // New interactive sign-in: this device becomes the active one.
       // Server first: if this write fails, the old local id stays valid.
       final newId = _newSessionId();
-      await UserService.privateDoc(user.uid).set(
-        {'currentSessionId': newId},
-        SetOptions(merge: true),
-      );
+      await UserService.privateDoc(
+        user.uid,
+      ).set({'currentSessionId': newId}, SetOptions(merge: true));
       _localSessionId = newId;
       await _box.write(storageKey, newId);
     } else {
@@ -316,10 +342,9 @@ class AuthController extends GetxController {
       // device coming back online would kick out the newer one.
       _localSessionId = storedId;
       if (remoteSessionId == null) {
-        await UserService.privateDoc(user.uid).set(
-          {'currentSessionId': _localSessionId},
-          SetOptions(merge: true),
-        );
+        await UserService.privateDoc(
+          user.uid,
+        ).set({'currentSessionId': _localSessionId}, SetOptions(merge: true));
       } else if (remoteSessionId != storedId) {
         await forceLogoutSingleDevice();
         return false;
@@ -394,10 +419,9 @@ class AuthController extends GetxController {
     OnboardingController.markDone(uid);
     isOnboardingDone.value = true;
     try {
-      await UserService.privateDoc(uid).set(
-        {'onboardingDone': true},
-        SetOptions(merge: true),
-      );
+      await UserService.privateDoc(
+        uid,
+      ).set({'onboardingDone': true}, SetOptions(merge: true));
     } catch (e) {
       logDebug('Onboarding sync error (${e.runtimeType})');
     }
@@ -412,8 +436,9 @@ class AuthController extends GetxController {
 
   static String _newSessionId() {
     final rnd = Random.secure();
-    return List.generate(16, (_) => rnd.nextInt(256))
-        .map((b) => b.toRadixString(16).padLeft(2, '0'))
-        .join();
+    return List.generate(
+      16,
+      (_) => rnd.nextInt(256),
+    ).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
   }
 }

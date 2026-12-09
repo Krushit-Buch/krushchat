@@ -56,10 +56,11 @@ class ChatService {
         .orderBy('lastTimestamp', descending: true)
         .snapshots()
         .asyncMap((snap) async {
-      final previews =
-          await Future.wait(snap.docs.map((doc) => _toPreview(doc, me)));
-      return previews.whereType<ChatPreview>().toList();
-    });
+          final previews = await Future.wait(
+            snap.docs.map((doc) => _toPreview(doc, me)),
+          );
+          return previews.whereType<ChatPreview>().toList();
+        });
   }
 
   Future<ChatPreview?> _toPreview(
@@ -68,8 +69,10 @@ class ChatService {
   ) async {
     final data = doc.data();
     final participants = List<String>.from(data['participants'] ?? const []);
-    final otherUid =
-        participants.firstWhere((uid) => uid != me, orElse: () => '');
+    final otherUid = participants.firstWhere(
+      (uid) => uid != me,
+      orElse: () => '',
+    );
     if (otherUid.isEmpty) return null;
 
     final lastTs = data['lastTimestamp'] as Timestamp?;
@@ -112,10 +115,7 @@ class ChatService {
     } else if (chat['lastMessageCipher'] is String &&
         chat['lastMessageIv'] is String) {
       // Legacy v1 preview.
-      msg = {
-        'content': chat['lastMessageCipher'],
-        'iv': chat['lastMessageIv'],
-      };
+      msg = {'content': chat['lastMessageCipher'], 'iv': chat['lastMessageIv']};
       cacheId = 'last:$chatId:${chat['lastMessageIv']}';
     }
     if (msg == null) return null;
@@ -127,12 +127,16 @@ class ChatService {
       peerUid: otherUid,
       cacheId: cacheId,
     );
-    return result.isOk ? result.text : 'Encrypted message';
+    if (result.isOk) return result.text;
+    return result.error == DecryptError.legacyPlaintext
+        ? 'Message removed'
+        : 'Encrypted message';
   }
 
   Future<UserModel> _getUser(String uid) async {
     final cached = _userCache[uid];
-    if (cached != null && DateTime.now().difference(cached.$2) < _userCacheTtl) {
+    if (cached != null &&
+        DateTime.now().difference(cached.$2) < _userCacheTtl) {
       return cached.$1;
     }
     UserModel user;
@@ -166,7 +170,8 @@ class ChatService {
     if (text.isEmpty) return;
     if (text.length > maxMessageLength) {
       throw const ChatSendException(
-          'Message is too long (max $maxMessageLength characters).');
+        'Message is too long (max $maxMessageLength characters).',
+      );
     }
 
     final chatId = chatIdFor(me, receiverId);
@@ -174,8 +179,9 @@ class ChatService {
     // Falls back to cache offline (the message is queued anyway).
     DocumentSnapshot<Map<String, dynamic>> recipient;
     try {
-      recipient = await UserService.publicDoc(receiverId)
-          .get(const GetOptions(source: Source.server));
+      recipient = await UserService.publicDoc(
+        receiverId,
+      ).get(const GetOptions(source: Source.server));
     } on FirebaseException catch (e) {
       if (e.code != 'unavailable') rethrow;
       recipient = await UserService.publicDoc(receiverId).get();
@@ -184,11 +190,15 @@ class ChatService {
       throw const ChatSendException('This account no longer exists.');
     }
     final recipientKey = recipient.data()?['publicKey'] as String?;
-    if (EncryptionService.instance.hasPeerKeyChanged(receiverId, recipientKey)) {
+    if (EncryptionService.instance.hasPeerKeyChanged(
+      receiverId,
+      recipientKey,
+    )) {
       // TOFU: never encrypt to a new key the user hasn't acknowledged.
       throw const ChatSendException(
-          'This contact\'s security key changed. Review the warning at the '
-          'top of the chat first.');
+        'This contact\'s security key changed. Review the warning at the '
+        'top of the chat first.',
+      );
     }
 
     final EncryptedPayload payload;
@@ -208,20 +218,16 @@ class ChatService {
     final msgRef = ref.collection('messages').doc();
     final batch = _firestore.batch();
 
-    batch.set(
-      ref,
-      {
-        'participants': participants,
-        'lastTimestamp': FieldValue.serverTimestamp(),
-        'lastMsg': {...payload.toMap(), 'senderId': me},
-        'unread': {receiverId: FieldValue.increment(1)},
-        // Remove legacy preview fields (old builds could store plaintext).
-        'lastMessage': FieldValue.delete(),
-        'lastMessageCipher': FieldValue.delete(),
-        'lastMessageIv': FieldValue.delete(),
-      },
-      SetOptions(merge: true),
-    );
+    batch.set(ref, {
+      'participants': participants,
+      'lastTimestamp': FieldValue.serverTimestamp(),
+      'lastMsg': {...payload.toMap(), 'senderId': me},
+      'unread': {receiverId: FieldValue.increment(1)},
+      // Remove legacy preview fields (old builds could store plaintext).
+      'lastMessage': FieldValue.delete(),
+      'lastMessageCipher': FieldValue.delete(),
+      'lastMessageIv': FieldValue.delete(),
+    }, SetOptions(merge: true));
     batch.set(msgRef, {
       ...payload.toMap(),
       'senderId': me,
@@ -290,10 +296,9 @@ class ChatService {
   Future<void> clearChat(String chatId) async {
     final me = _me;
     // update(): never creates a chat doc (rules require participants).
-    await chatRef(chatId).update({
-      'clearedAt.$me': FieldValue.serverTimestamp(),
-      'unread.$me': 0,
-    });
+    await chatRef(
+      chatId,
+    ).update({'clearedAt.$me': FieldValue.serverTimestamp(), 'unread.$me': 0});
   }
 
   /// Clear the chat and remove it from my list until a new message arrives.

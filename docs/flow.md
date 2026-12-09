@@ -2,7 +2,7 @@
 
 ## Auth
 1. Login screen → `Authentication.login/register/signInWithGoogle` → `AuthController.beginSignIn` (marks a fresh sign-in).
-2. `authStateChanges` → `AuthController._handleAuthChanged`: refresh the token, call `ensureProfile` (create/repair the profile, strip non-allow-listed fields), key restore gate (below), `initKeyPair(allowGenerate)`, retry a pending backup update, read the private doc, start the session, attach the profile listener, save the FCM token.
+2. `authStateChanges` → `AuthController._handleAuthChanged`: refresh the token, call `ensureProfile` (create/repair the profile, strip non-allow-listed fields), key restore gate (below), `initKeyPair(allowGenerate)`, retry a pending backup update, read the private doc (onboarding done if `onboardingDone`, or if the profile already existed and this device didn't create it — server flag backfilled), start the session, attach the profile listener, save the FCM token.
 3. Root gate (`main.dart`): loading → splash; signed in + email unverified → verify email; key restore pending → restore chats; signed in + onboarded → chat list; signed in → onboarding; else → login.
 
 ## Forgot password

@@ -83,7 +83,8 @@
         ".git",
         "firebase-debug.log",
         "firebase-debug.*.log",
-        "*.local"
+        "*.local",
+        "scripts/**"
       ]
     }
   ]

@@ -44,8 +44,10 @@ class _ChatScreenState extends State<ChatScreen>
 
   // Captured once: the screen may still rebuild for a frame after sign-out.
   late final String _currentUserUid = _auth.currentUser?.uid ?? '';
-  late final String _chatId =
-      ChatService.chatIdFor(_currentUserUid, widget.otherUser.uid);
+  late final String _chatId = ChatService.chatIdFor(
+    _currentUserUid,
+    widget.otherUser.uid,
+  );
 
   // Created once (not in build) so rebuilds don't resubscribe.
   late final Stream<DocumentSnapshot<Map<String, dynamic>>> _peerDocStream =
@@ -66,25 +68,31 @@ class _ChatScreenState extends State<ChatScreen>
     _peerSub = UserService.publicDoc(widget.otherUser.uid).snapshots().listen(
       (snap) {
         final key = snap.data()?['publicKey'] as String?;
-        final changed = EncryptionService.instance
-            .hasPeerKeyChanged(widget.otherUser.uid, key);
+        final changed = EncryptionService.instance.hasPeerKeyChanged(
+          widget.otherUser.uid,
+          key,
+        );
         final next = changed ? key : null;
         if (mounted && next != _changedPeerKey) {
           setState(() => _changedPeerKey = next);
         }
       },
-      onError: (Object e) => logDebug('Peer key listener error (${e.runtimeType})'),
+      onError: (Object e) =>
+          logDebug('Peer key listener error (${e.runtimeType})'),
     );
     // Reset my unread counter when the chat is opened.
     _chatService.markMessagesAsRead(
-        chatId: _chatId, otherUid: widget.otherUser.uid);
+      chatId: _chatId,
+      otherUid: widget.otherUser.uid,
+    );
     _sendBtnCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 200),
     );
-    _sendBtnScale = Tween<double>(begin: 1, end: 0.88).animate(
-      CurvedAnimation(parent: _sendBtnCtrl, curve: Curves.easeInOut),
-    );
+    _sendBtnScale = Tween<double>(
+      begin: 1,
+      end: 0.88,
+    ).animate(CurvedAnimation(parent: _sendBtnCtrl, curve: Curves.easeInOut));
     _messageController.addListener(() {
       final hasText = _messageController.text.trim().isNotEmpty;
       if (hasText != _isTyping) {
@@ -107,25 +115,36 @@ class _ChatScreenState extends State<ChatScreen>
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<AppColors>()!;
 
-    return Scaffold(
-      backgroundColor: colors.background,
-      body: SafeArea(
-        child: Column(
-          children: [
-            _buildAppBar(colors),
-            if (_changedPeerKey != null)
-              _KeyChangedBanner(
-                colors: colors,
-                name: widget.otherUser.username,
-                onAcknowledge: () {
-                  EncryptionService.instance.acceptPeerKey(
-                      widget.otherUser.uid, _changedPeerKey!);
-                  setState(() => _changedPeerKey = null);
-                },
-              ),
-            Expanded(child: _buildMessageList(colors)),
-            _buildInputDock(colors),
-          ],
+    // Light status-bar icons over the teal app bar, in both themes.
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.light,
+        statusBarBrightness: Brightness.dark,
+      ),
+      child: Scaffold(
+        backgroundColor: colors.background,
+        body: SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              _buildAppBar(colors),
+              if (_changedPeerKey != null)
+                _KeyChangedBanner(
+                  colors: colors,
+                  name: widget.otherUser.username,
+                  onAcknowledge: () {
+                    EncryptionService.instance.acceptPeerKey(
+                      widget.otherUser.uid,
+                      _changedPeerKey!,
+                    );
+                    setState(() => _changedPeerKey = null);
+                  },
+                ),
+              Expanded(child: _buildMessageList(colors)),
+              _buildInputDock(colors),
+            ],
+          ),
         ),
       ),
     );
@@ -149,65 +168,57 @@ class _ChatScreenState extends State<ChatScreen>
           ),
         ],
       ),
-      child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-        stream: _peerDocStream,
-        builder: (context, snapshot) {
-          final data = snapshot.data?.data();
-          final username =
-              data?['username'] ?? widget.otherUser.username;
-          final photoUrl = data?['photoUrl'] as String?;
+      // The teal bar runs under the status bar; its content stays below it.
+      child: SafeArea(
+        bottom: false,
+        child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+          stream: _peerDocStream,
+          builder: (context, snapshot) {
+            final data = snapshot.data?.data();
+            final username = data?['username'] ?? widget.otherUser.username;
+            final photoUrl = data?['photoUrl'] as String?;
 
-          return Row(
-            children: [
-              // Back button
-              IconButton(
-                icon: const Icon(Icons.arrow_back_ios_new_rounded,
-                    color: Colors.white, size: 20),
-                onPressed: () => Get.back(),
-              ),
-
-              // Avatar
-              _ChatAvatar(
-                photoUrl: photoUrl,
-                name: username,
-                radius: 20.r,
-              ),
-
-              SizedBox(width: 10.w),
-
-              // Name & status
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      username,
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 16.sp,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
+            return Row(
+              children: [
+                // Back button
+                IconButton(
+                  tooltip: 'Back',
+                  icon: const Icon(
+                    Icons.arrow_back_ios_new_rounded,
+                    color: Colors.white,
+                    size: 20,
+                  ),
+                  onPressed: () => Get.back(),
                 ),
-              ),
 
-              // Actions
-              IconButton(
-                icon: const Icon(Icons.videocam_outlined,
-                    color: Colors.white, size: 22),
-                onPressed: () {},
-              ),
-              IconButton(
-                icon: const Icon(Icons.call_outlined,
-                    color: Colors.white, size: 22),
-                onPressed: () {},
-              ),
-            ],
-          );
-        },
+                // Avatar
+                _ChatAvatar(photoUrl: photoUrl, name: username, radius: 20.r),
+
+                SizedBox(width: 10.w),
+
+                // Name & status
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        username,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 16.sp,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(width: 8.w),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -219,7 +230,9 @@ class _ChatScreenState extends State<ChatScreen>
       stream: _chatDocStream,
       builder: (context, chatSnap) {
         final clearedAt = ChatService.timestampFor(
-            chatSnap.data?.data()?['clearedAt'], _currentUserUid);
+          chatSnap.data?.data()?['clearedAt'],
+          _currentUserUid,
+        );
         return _buildMessages(colors, clearedAt);
       },
     );
@@ -255,12 +268,15 @@ class _ChatScreenState extends State<ChatScreen>
         if (hasUnreadIncoming) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             _chatService.markMessagesAsRead(
-                chatId: _chatId, otherUid: widget.otherUser.uid);
+              chatId: _chatId,
+              otherUid: widget.otherUser.uid,
+            );
           });
         }
 
         return ListView.builder(
           controller: _scrollController,
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           reverse: true,
           padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 16.h),
           itemCount: docs.length,
@@ -277,10 +293,8 @@ class _ChatScreenState extends State<ChatScreen>
               final currTs = (data['timestamp'] as Timestamp?)?.toDate();
               final prevTs = (prev['timestamp'] as Timestamp?)?.toDate();
               if (currTs != null && prevTs != null) {
-                final currDay = DateTime(
-                    currTs.year, currTs.month, currTs.day);
-                final prevDay = DateTime(
-                    prevTs.year, prevTs.month, prevTs.day);
+                final currDay = DateTime(currTs.year, currTs.month, currTs.day);
+                final prevDay = DateTime(prevTs.year, prevTs.month, prevTs.day);
                 showDate = currDay != prevDay;
               }
             }
@@ -345,10 +359,7 @@ class _ChatScreenState extends State<ChatScreen>
           SizedBox(height: 8.h),
           Text(
             'Be the first to send a message.',
-            style: TextStyle(
-              fontSize: 13.sp,
-              color: colors.textSecondary,
-            ),
+            style: TextStyle(fontSize: 13.sp, color: colors.textSecondary),
           ),
           SizedBox(height: 24.h),
           _E2eeNoticeBanner(colors: colors),
@@ -381,9 +392,7 @@ class _ChatScreenState extends State<ChatScreen>
               decoration: BoxDecoration(
                 color: colors.background,
                 borderRadius: BorderRadius.circular(24.r),
-                border: Border.all(
-                  color: colors.textSecondary.withAlpha(40),
-                ),
+                border: Border.all(color: colors.textSecondary.withAlpha(40)),
               ),
               child: TextField(
                 controller: _messageController,
@@ -392,14 +401,13 @@ class _ChatScreenState extends State<ChatScreen>
                 // Keyboard must not learn from private message text.
                 enableIMEPersonalizedLearning: false,
                 inputFormatters: [
-                  LengthLimitingTextInputFormatter(ChatService.maxMessageLength),
+                  LengthLimitingTextInputFormatter(
+                    ChatService.maxMessageLength,
+                  ),
                 ],
                 keyboardType: TextInputType.multiline,
                 textInputAction: TextInputAction.newline,
-                style: TextStyle(
-                  fontSize: 14.sp,
-                  color: colors.textPrimary,
-                ),
+                style: TextStyle(fontSize: 14.sp, color: colors.textPrimary),
                 decoration: InputDecoration(
                   hintText: 'Type a message…',
                   hintStyle: TextStyle(
@@ -435,10 +443,7 @@ class _ChatScreenState extends State<ChatScreen>
                 decoration: BoxDecoration(
                   gradient: _isTyping
                       ? LinearGradient(
-                          colors: [
-                            colors.brandTeal,
-                            colors.secondary,
-                          ],
+                          colors: [colors.brandTeal, colors.secondary],
                           begin: Alignment.topLeft,
                           end: Alignment.bottomRight,
                         )
@@ -510,8 +515,9 @@ class _ChatScreenState extends State<ChatScreen>
       // Give the user their text back so nothing is lost.
       if (_messageController.text.isEmpty) {
         _messageController.text = text;
-        _messageController.selection =
-            TextSelection.collapsed(offset: text.length);
+        _messageController.selection = TextSelection.collapsed(
+          offset: text.length,
+        );
       }
       final reason = e is ChatSendException
           ? e.message
@@ -593,8 +599,9 @@ class _MessageBubbleState extends State<_MessageBubble> {
     return Padding(
       padding: EdgeInsets.symmetric(vertical: 3.h),
       child: Row(
-        mainAxisAlignment:
-            isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
+        mainAxisAlignment: isMe
+            ? MainAxisAlignment.end
+            : MainAxisAlignment.start,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           // Other user avatar (small)
@@ -610,11 +617,8 @@ class _MessageBubbleState extends State<_MessageBubble> {
           // Bubble
           Flexible(
             child: Container(
-              constraints: BoxConstraints(
-                maxWidth: 280.w,
-              ),
-              padding: EdgeInsets.symmetric(
-                  horizontal: 14.w, vertical: 10.h),
+              constraints: BoxConstraints(maxWidth: 280.w),
+              padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 10.h),
               decoration: BoxDecoration(
                 gradient: isMe
                     ? LinearGradient(
@@ -651,12 +655,14 @@ class _MessageBubbleState extends State<_MessageBubble> {
                   // Message content
                   FutureBuilder<DecryptResult>(
                     future: _decrypted,
-                    initialData:
-                        EncryptionService.instance.cachedResult(widget.cacheId),
+                    initialData: EncryptionService.instance.cachedResult(
+                      widget.cacheId,
+                    ),
                     builder: (context, snapshot) {
                       final result = snapshot.data;
-                      final baseColor =
-                          isMe ? Colors.white : colors.textPrimary;
+                      final baseColor = isMe
+                          ? Colors.white
+                          : colors.textPrimary;
                       if (result == null) {
                         return Text(
                           'Decrypting…',
@@ -674,8 +680,11 @@ class _MessageBubbleState extends State<_MessageBubble> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(Icons.lock_outline_rounded,
-                                  size: 14.r, color: baseColor.withAlpha(200)),
+                              Icon(
+                                Icons.lock_outline_rounded,
+                                size: 14.r,
+                                color: baseColor.withAlpha(200),
+                              ),
                               SizedBox(width: 6.w),
                               Flexible(
                                 child: Text(
@@ -742,10 +751,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
           ),
 
           // My avatar (small)
-          if (isMe) ...[
-            SizedBox(width: 6.w),
-            _SelfAvatar(colors: colors),
-          ],
+          if (isMe) ...[SizedBox(width: 6.w), _SelfAvatar(colors: colors)],
         ],
       ),
     );
@@ -794,16 +800,11 @@ class _DateDivider extends StatelessWidget {
       padding: EdgeInsets.symmetric(vertical: 12.h),
       child: Row(
         children: [
-          Expanded(
-            child: Divider(
-              color: colors.textSecondary.withAlpha(40),
-            ),
-          ),
+          Expanded(child: Divider(color: colors.textSecondary.withAlpha(40))),
           Padding(
             padding: EdgeInsets.symmetric(horizontal: 10.w),
             child: Container(
-              padding:
-                  EdgeInsets.symmetric(horizontal: 12.w, vertical: 4.h),
+              padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 4.h),
               decoration: BoxDecoration(
                 color: colors.textSecondary.withAlpha(20),
                 borderRadius: BorderRadius.circular(20.r),
@@ -818,11 +819,7 @@ class _DateDivider extends StatelessWidget {
               ),
             ),
           ),
-          Expanded(
-            child: Divider(
-              color: colors.textSecondary.withAlpha(40),
-            ),
-          ),
+          Expanded(child: Divider(color: colors.textSecondary.withAlpha(40))),
         ],
       ),
     );
@@ -847,8 +844,7 @@ class _ChatAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final initials = name.isNotEmpty ? name[0].toUpperCase() : '?';
     final hue = (initials.codeUnitAt(0) * 47) % 360;
-    final bgColor =
-        HSLColor.fromAHSL(1, hue.toDouble(), 0.55, 0.45).toColor();
+    final bgColor = HSLColor.fromAHSL(1, hue.toDouble(), 0.55, 0.45).toColor();
 
     final image = avatarImageProvider(photoUrl);
     return CircleAvatar(
@@ -982,19 +978,12 @@ class _E2eeNoticeBanner extends StatelessWidget {
       decoration: BoxDecoration(
         color: colors.brandTeal.withAlpha(15),
         borderRadius: BorderRadius.circular(12.r),
-        border: Border.all(
-          color: colors.brandTeal.withAlpha(40),
-          width: 1,
-        ),
+        border: Border.all(color: colors.brandTeal.withAlpha(40), width: 1),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Icons.lock_rounded,
-            size: 14.r,
-            color: colors.brandTeal,
-          ),
+          Icon(Icons.lock_rounded, size: 14.r, color: colors.brandTeal),
           SizedBox(width: 8.w),
           Flexible(
             child: Text(
@@ -1012,4 +1001,3 @@ class _E2eeNoticeBanner extends StatelessWidget {
     );
   }
 }
-

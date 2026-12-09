@@ -2,11 +2,11 @@ import 'dart:io';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:krushchat/controllers/auth_controller.dart';
 import 'package:krushchat/Services/user_service.dart';
 import 'package:krushchat/utils/log.dart';
 import 'package:krushchat/theme/app_colors.dart';
+import 'package:krushchat/widgets/avatar_picker.dart';
 import 'package:krushchat/widgets/krush_loader.dart';
 import 'package:krushchat/theme/app_theme.dart';
 
@@ -33,17 +33,19 @@ class _ProfileSetupStepState extends State<ProfileSetupStep>
     // Pre-fill display name from Firebase Auth
     final displayName = FirebaseAuth.instance.currentUser?.displayName;
     final email = FirebaseAuth.instance.currentUser?.email ?? '';
-    _nameController.text =
-        displayName?.isNotEmpty == true ? displayName! : email.split('@').first;
+    _nameController.text = displayName?.isNotEmpty == true
+        ? displayName!
+        : email.split('@').first;
 
     _enterCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 700),
     )..forward();
 
-    _slideAnim = Tween(begin: 40.0, end: 0.0).animate(
-      CurvedAnimation(parent: _enterCtrl, curve: Curves.easeOutCubic),
-    );
+    _slideAnim = Tween(
+      begin: 40.0,
+      end: 0.0,
+    ).animate(CurvedAnimation(parent: _enterCtrl, curve: Curves.easeOutCubic));
     _fadeAnim = CurvedAnimation(parent: _enterCtrl, curve: Curves.easeIn);
   }
 
@@ -135,12 +137,12 @@ class _ProfileSetupStepState extends State<ProfileSetupStep>
                         child: _pickedImage != null
                             ? Image.file(_pickedImage!, fit: BoxFit.cover)
                             : photoUrl != null
-                                ? Image.network(photoUrl, fit: BoxFit.cover)
-                                : Icon(
-                                    Icons.person_rounded,
-                                    size: 54.r,
-                                    color: colors.brandTeal.withAlpha(180),
-                                  ),
+                            ? Image.network(photoUrl, fit: BoxFit.cover)
+                            : Icon(
+                                Icons.person_rounded,
+                                size: 54.r,
+                                color: colors.brandTeal.withAlpha(180),
+                              ),
                       ),
                     ),
                     // Camera badge
@@ -176,10 +178,7 @@ class _ProfileSetupStepState extends State<ProfileSetupStep>
               SizedBox(height: 8.h),
               Text(
                 'Tap to change photo',
-                style: TextStyle(
-                  fontSize: 12.sp,
-                  color: colors.textSecondary,
-                ),
+                style: TextStyle(fontSize: 12.sp, color: colors.textSecondary),
               ),
 
               SizedBox(height: 32.h),
@@ -219,15 +218,22 @@ class _ProfileSetupStepState extends State<ProfileSetupStep>
                 height: 56.h,
                 child: ElevatedButton(
                   onPressed: _isSaving ? null : _saveAndFinish,
-                  style: ElevatedButton.styleFrom(
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                    ),
-                    padding: EdgeInsets.zero,
-                  ).copyWith(
-                    backgroundColor: WidgetStateProperty.all(Colors.transparent),
-                    shadowColor: WidgetStateProperty.all(Colors.transparent),
-                  ),
+                  style:
+                      ElevatedButton.styleFrom(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(
+                            AppTheme.radiusLg,
+                          ),
+                        ),
+                        padding: EdgeInsets.zero,
+                      ).copyWith(
+                        backgroundColor: WidgetStateProperty.all(
+                          Colors.transparent,
+                        ),
+                        shadowColor: WidgetStateProperty.all(
+                          Colors.transparent,
+                        ),
+                      ),
                   child: Ink(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
@@ -279,72 +285,8 @@ class _ProfileSetupStepState extends State<ProfileSetupStep>
   }
 
   Future<void> _pickImage() async {
-    final picker = ImagePicker();
-    final result = await showModalBottomSheet<ImageSource>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) {
-        final colors = Theme.of(ctx).extension<AppColors>()!;
-        return Container(
-          margin: EdgeInsets.all(12.r),
-          padding: EdgeInsets.all(20.r),
-          decoration: BoxDecoration(
-            color: Theme.of(ctx).scaffoldBackgroundColor,
-            borderRadius: BorderRadius.circular(24.r),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 36.w,
-                height: 4.h,
-                decoration: BoxDecoration(
-                  color: colors.textSecondary.withAlpha(60),
-                  borderRadius: BorderRadius.circular(2.r),
-                ),
-              ),
-              SizedBox(height: 20.h),
-              Text(
-                'Choose Photo',
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 17.sp,
-                  color: colors.textPrimary,
-                ),
-              ),
-              SizedBox(height: 16.h),
-              _SourceOption(
-                icon: Icons.camera_alt_rounded,
-                label: 'Take a Photo',
-                colors: colors,
-                onTap: () => Navigator.pop(ctx, ImageSource.camera),
-              ),
-              SizedBox(height: 12.h),
-              _SourceOption(
-                icon: Icons.photo_library_rounded,
-                label: 'Choose from Gallery',
-                colors: colors,
-                onTap: () => Navigator.pop(ctx, ImageSource.gallery),
-              ),
-              SizedBox(height: 8.h),
-            ],
-          ),
-        );
-      },
-    );
-
-    if (result == null) return;
-    final picked = await picker.pickImage(
-      source: result,
-      // Avatars are stored inline on the profile doc (no Cloud Storage on the
-      // Spark plan), so keep them small: ~10-20 KB.
-      maxWidth: 192,
-      maxHeight: 192,
-      imageQuality: 70,
-    );
-    if (picked != null && mounted) {
-      setState(() => _pickedImage = File(picked.path));
-    }
+    final file = await pickAvatarImage(context);
+    if (file != null && mounted) setState(() => _pickedImage = file);
   }
 
   Future<void> _saveAndFinish() async {
@@ -381,56 +323,5 @@ class _ProfileSetupStepState extends State<ProfileSetupStep>
         );
       }
     }
-  }
-}
-
-class _SourceOption extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final AppColors colors;
-  final VoidCallback onTap;
-
-  const _SourceOption({
-    required this.icon,
-    required this.label,
-    required this.colors,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: colors.surface,
-      borderRadius: BorderRadius.circular(14.r),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14.r),
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 14.h),
-          child: Row(
-            children: [
-              Container(
-                width: 40.r,
-                height: 40.r,
-                decoration: BoxDecoration(
-                  color: colors.brandTeal.withAlpha(20),
-                  borderRadius: BorderRadius.circular(12.r),
-                ),
-                child: Icon(icon, color: colors.brandTeal, size: 20.r),
-              ),
-              SizedBox(width: 14.w),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 15.sp,
-                  fontWeight: FontWeight.w500,
-                  color: colors.textPrimary,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 }
