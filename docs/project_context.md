@@ -1,6 +1,6 @@
 # Project context (source of truth)
 
-Last updated: 2026-12-08.
+Last updated: 2026-12-09.
 
 ## What it is
 
@@ -8,9 +8,20 @@ KrushChat: 1:1 E2EE chat app. Flutter + GetX + Firebase (Auth, Firestore, FCM). 
 
 ## Current state
 
-- Branch `feature/key-backup` (v0.2 step 2), created from `feature/email-verification` with step 1 still uncommitted in the tree ("Stack on step 1"). Nothing committed; user commits/pushes manually. Step 1 files are listed in the session scratchpad `step1-files.txt`.
+- Branch `fix/firebase-version-mismatch` (from `main`, uncommitted): Android build failed — `firebase_core` 4.15.2 moved `customAuthDomain` to `FlutterFirebasePlugin`, `firebase_auth` 6.5.7 still read the old field. Fixed by aligning FlutterFire versions (see decisions log). Debug APK builds, analyze clean (10 old infos), tests 27/27.
+- `feature/email-verification` (PR #2) and `feature/key-backup` (PR #3) are merged to `main`.
+- iOS enabled on same branch (2026-12-09): Firebase iOS app `1:369090394196:ios:4043bed0cd4697dc5ed5c1` registered, `ios/Runner/GoogleService-Info.plist` added to Runner, Google Sign-In URL scheme in `Info.plist`, Podfile raises pods to iOS 15 (Xcode 27 rejects lower). Builds and runs on iOS Simulator. No push on iOS yet: no `aps-environment` entitlement / APNs key.
+- iOS manual test 2026-12-09 (Google account, iPhone 18 Pro sim): login, chat list, open chat, theme, chat backup screens, privacy link, delete-account screen OK. Sending tested later the same day: message sent to testkrushit, own bubble + chat list preview decrypt, single tick; Firestore doc is v2 ciphertext only (`encrypted: true`, hex `content` + `iv`, both keys; `lastMsg` preview also ciphertext). Not tested: receiving/read ticks from the peer, clear/delete chat, sign out, real backup enable.
+- Same branch: `NotificationService.saveToken()` now registers `onTokenRefresh` before `getToken()`, so a token issued after a failed first fetch is still saved; refresh-write errors caught. Trigger was an emulator with broken DNS (FIS "service unavailable") — environment issue, not code.
 - Key backup built: crypto 17/17, rules emulator 22/22, widget tests 5/5 (27 tests total), ECC security + flutter reviews done and fixed. Rules **not deployed** (deploy with step 1's rules + hosting privacy text).
-- Previously: `feature/email-verification` (v0.2 step 1, uncommitted; user commits/pushes manually). `fix/bugs-and-security` was merged to `main` (PR #1).
+- Legacy plaintext cleanup (2026-12-09, same branch, uncommitted): `functions/scripts/purge_legacy_plaintext.js` (dry run default, `--apply --confirm <id>` to delete), emulator-tested, security-reviewed. `decryptMessage` shows a "removed" notice for `encrypted == false` instead of its text. Tests 28/28. **Production run not done** — owner runs it.
+- iOS test fixes (2026-12-09, same branch, uncommitted), verified on iPhone 18 Pro sim:
+  - Search: "Chats" section filters loaded chats locally by any part of the name (instant); "People" section = server search minus existing chats. `ChatListScreen._latestChats`.
+  - Chat screen: no-op video/call buttons removed; teal app bar now extends under the status bar with light icons (`AnnotatedRegion`).
+  - Profile → Account → "Edit profile" (`Screens/Profile/edit_profile_screen.dart`): name + photo, Save disabled until changed, discard-changes guard. Photo picker shared with onboarding (`widgets/avatar_picker.dart`).
+  - Re-onboarding: `UserService.ensureProfile` returns whether the profile already existed. Existing profile + no local `onboarding_pending_<uid>` flag → onboarded, server `onboardingDone` backfilled. New profiles set the pending flag so a half-finished onboarding still resumes. New-device path not run on the sim (needs sign-out).
+- Keyboard dismiss (2026-12-09, same branch, uncommitted): iOS keyboard had no way to close (no dismiss key, multiline chat input, Flutter fields don't unfocus on outside taps on mobile). Fix: `GetMaterialApp.builder` wraps the app in a translucent `GestureDetector` that unfocuses on taps on empty space (buttons/fields still win the gesture arena); chat list, search results and message list dismiss on drag; chat list unfocuses before opening a chat/profile so the search field doesn't regain focus on return. Verified on sim (onboarding name field: tap outside closes, field tap still opens). Chat screen not re-verified: the signed-in test account (`y9G11A1p…`, created 00:59) is mid-onboarding.
+- `fix/bugs-and-security` was merged to `main` (PR #1). User commits/pushes manually.
 - Email verification built + emulator-tested (19/19 + 5/5), ECC-reviewed and fixed. **Nothing deployed.** Needs, in order: Blaze plan + $5 budget alert, Gmail 2-Step Verification + app password, `firebase functions:secrets:set SMTP_PASS`, then deploy functions + rules + hosting (privacy text) together.
 - `flutter analyze`: 0 errors, 0 warnings (10 pre-existing infos: file names, deprecated theme members).
 - ECC review done (flutter-reviewer + security-reviewer), then a confirmation pass: both PASS WITH NOTES. The one HIGH (key-init mutex race) and the low-cost notes were fixed after it; rules re-validated, analyze re-run.
@@ -93,6 +104,8 @@ Security: see `security.md` review log (rules rewrite, private doc split, HKDF+A
 
 ## Known issues
 
+- Legacy plaintext messages (`encrypted: false`) from old builds are still stored in Firestore until the owner runs `functions/scripts/purge_legacy_plaintext.js` against production (built + emulator-tested 2026-12-09; see `security.md`). Privacy policy says only ciphertext is stored, so run it before release. The app no longer displays such messages.
+- If FCM's first token fetch fails (offline), the SDK won't retry; the token is saved only when FCM issues one later or on next sign-in/app start. No in-app retry.
 - Users who haven't signed in since this change have no `usernameLower`/`emailHash` → not findable by search until they sign in once.
 - Users who haven't opened the app since keys existed have no `publicKey` → can't be messaged (explicit error).
 - Reinstall without chat backup = new key; old messages show "Restore your chat backup… to read it". With backup, restore at sign-in brings the same key back.
@@ -113,4 +126,6 @@ Security: see `security.md` review log (rules rewrite, private doc split, HKDF+A
 - 2026-12-08: Navigation after auth changes is owned by the root gate in `main.dart`; screens never `offAll` past it.
 - 2026-12-08: v0.2 decisions: Blaze plan with $5 budget alert; email verification by 6-digit code (not link); key backup = user picks recovery key or passphrase; group cap 32; build order verification → key backup → chat v3 + groups → message features → expenses.
 - 2026-12-08: Verification email via Gmail SMTP (`krushchat.support@gmail.com`, app password in Secret Manager) until there is a domain; global cap 300/day. Unverified, profile-less password accounts deleted after 7 days of no use.
+- 2026-12-09: Legacy plaintext messages are deleted (not redacted); chat-doc plaintext previews removed. The app never renders `encrypted == false` content.
+- 2026-12-09: FlutterFire packages must move as one release set. Pubspec floors pinned to a matching set (core ^4.15.2, auth ^6.7.1, firestore ^6.10.2, messaging ^16.7.1). Majors (core 5 / auth 7) deferred to a dedicated upgrade branch.
 - 2026-12-08: Key backup = 32-char Crockford recovery key (160 bits, HKDF) by default, or passphrase (Argon2id 19 MiB/t=2, ≥12 chars). Server stores only the AES-GCM-sealed keyring. Device caches the wrapping key to re-seal automatically. Restore offered at sign-in before any new key is created; skip allowed (restore later merges keys).

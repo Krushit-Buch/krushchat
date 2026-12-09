@@ -35,12 +35,17 @@ class _ChatListScreenState extends State<ChatListScreen>
   // Chats removed locally before the server confirms (keeps Dismissible happy).
   final Set<String> _hiddenChatIds = {};
 
+  // Last chat list the recent-chats stream delivered; search filters it
+  // locally so existing chats match instantly and by any part of the name.
+  List<ChatPreview> _latestChats = const [];
+
   // Created once so rebuilds (search typing, swipes) don't resubscribe and
   // re-decrypt every preview.
   late final Stream<List<ChatPreview>> _recentChats = _chatService.recentChats;
   late final Stream<DocumentSnapshot<Map<String, dynamic>>> _myProfile =
-      UserService.publicDoc(FirebaseAuth.instance.currentUser?.uid ?? '_')
-          .snapshots();
+      UserService.publicDoc(
+        FirebaseAuth.instance.currentUser?.uid ?? '_',
+      ).snapshots();
   late final AnimationController _fabAnim;
 
   @override
@@ -97,10 +102,7 @@ class _ChatListScreenState extends State<ChatListScreen>
       padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 14.h),
       decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: [
-            colors.brandTeal,
-            colors.brandTeal.withAlpha(210),
-          ],
+          colors: [colors.brandTeal, colors.brandTeal.withAlpha(210)],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
@@ -116,88 +118,94 @@ class _ChatListScreenState extends State<ChatListScreen>
         bottom: false,
         child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
           stream: _myProfile,
-        builder: (context, snapshot) {
-          final data = snapshot.data?.data();
-          final username = data?['username'] ?? 'KrushChat';
-          final photoUrl = data?['photoUrl'] as String?;
+          builder: (context, snapshot) {
+            final data = snapshot.data?.data();
+            final username = data?['username'] ?? 'KrushChat';
+            final photoUrl = data?['photoUrl'] as String?;
 
-          return Row(
-            children: [
-              // User avatar
-              GestureDetector(
-                onTap: () => Get.to(
-                  () => const ProfileScreen(),
-                  transition: Transition.rightToLeft,
-                ),
-                child: Container(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: Colors.white.withAlpha(180),
-                      width: 2.5,
-                    ),
-                  ),
-                  child: CircleAvatar(
-                    radius: 16.r,
-                    backgroundColor: Colors.white.withAlpha(40),
-                    backgroundImage: avatarImageProvider(photoUrl),
-                    child: avatarImageProvider(photoUrl) == null
-                        ? Text(
-                            username.isNotEmpty
-                                ? username[0].toUpperCase()
-                                : '?',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 16.sp,
-                            ),
-                          )
-                        : null,
-                  ),
-                ),
-              ),
-
-              SizedBox(width: 12.w),
-
-              // Username + subtitle
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      username,
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 17.sp,
-                        letterSpacing: 0.2,
+            return Row(
+              children: [
+                // User avatar
+                GestureDetector(
+                  onTap: () {
+                    FocusManager.instance.primaryFocus?.unfocus();
+                    Get.to(
+                      () => const ProfileScreen(),
+                      transition: Transition.rightToLeft,
+                    );
+                  },
+                  child: Container(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: Colors.white.withAlpha(180),
+                        width: 2.5,
                       ),
-                      overflow: TextOverflow.ellipsis,
                     ),
-                  ],
+                    child: CircleAvatar(
+                      radius: 16.r,
+                      backgroundColor: Colors.white.withAlpha(40),
+                      backgroundImage: avatarImageProvider(photoUrl),
+                      child: avatarImageProvider(photoUrl) == null
+                          ? Text(
+                              username.isNotEmpty
+                                  ? username[0].toUpperCase()
+                                  : '?',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 16.sp,
+                              ),
+                            )
+                          : null,
+                    ),
+                  ),
                 ),
-              ),
 
-              _HeaderAction(
-                icon: const Icon(Icons.notifications_outlined,
-                    color: Colors.white, size: 22),
-                onTap: () {
-                  Get.snackbar(
-                    'Coming Soon',
-                    'Notifications will be available in Phase 5!',
-                    snackPosition: SnackPosition.BOTTOM,
-                    backgroundColor: colors.surface,
-                    colorText: colors.textPrimary,
-                    margin: EdgeInsets.all(16.r),
-                    borderRadius: 12.r,
-                  );
-                },
-              ),
-            ],
-          );
-        },
-      ),
+                SizedBox(width: 12.w),
+
+                // Username + subtitle
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        username,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 17.sp,
+                          letterSpacing: 0.2,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+
+                _HeaderAction(
+                  icon: const Icon(
+                    Icons.notifications_outlined,
+                    color: Colors.white,
+                    size: 22,
+                  ),
+                  onTap: () {
+                    Get.snackbar(
+                      'Coming Soon',
+                      'Notifications will be available in Phase 5!',
+                      snackPosition: SnackPosition.BOTTOM,
+                      backgroundColor: colors.surface,
+                      colorText: colors.textPrimary,
+                      margin: EdgeInsets.all(16.r),
+                      borderRadius: 12.r,
+                    );
+                  },
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -219,16 +227,10 @@ class _ChatListScreenState extends State<ChatListScreen>
       ),
       child: TextField(
         controller: _searchController,
-        style: TextStyle(
-          color: colors.textPrimary,
-          fontSize: 14.sp,
-        ),
+        style: TextStyle(color: colors.textPrimary, fontSize: 14.sp),
         decoration: InputDecoration(
           hintText: 'Search people or chats…',
-          hintStyle: TextStyle(
-            color: colors.textSecondary,
-            fontSize: 14.sp,
-          ),
+          hintStyle: TextStyle(color: colors.textSecondary, fontSize: 14.sp),
           prefixIcon: Icon(
             Icons.search_rounded,
             color: colors.textSecondary,
@@ -236,14 +238,19 @@ class _ChatListScreenState extends State<ChatListScreen>
           ),
           suffixIcon: _showSearchResults
               ? IconButton(
-                  icon: Icon(Icons.close_rounded,
-                      color: colors.textSecondary, size: 20),
+                  icon: Icon(
+                    Icons.close_rounded,
+                    color: colors.textSecondary,
+                    size: 20,
+                  ),
                   onPressed: _clearSearch,
                 )
               : null,
           border: InputBorder.none,
-          contentPadding:
-              EdgeInsets.symmetric(horizontal: 16.w, vertical: 14.h),
+          contentPadding: EdgeInsets.symmetric(
+            horizontal: 16.w,
+            vertical: 14.h,
+          ),
         ),
         onChanged: (value) {
           final query = value.trim().toLowerCase();
@@ -270,16 +277,34 @@ class _ChatListScreenState extends State<ChatListScreen>
 
   // ── Search results ───────────────────────────────────────────────────────────
   Widget _buildSearchResults(AppColors colors) {
+    // Existing chats: local, instant, matched anywhere in the name.
+    final chatMatches = _latestChats
+        .where((c) => c.otherUser.username.toLowerCase().contains(_searchQuery))
+        .toList();
+    final chatUids = chatMatches.map((c) => c.otherUser.uid).toSet();
+
     return FutureBuilder<List<UserModel>>(
       key: ValueKey('search:$_searchQuery'),
       future: _searchFuture,
       builder: (context, snapshot) {
-        if (_searchFuture == null ||
-            snapshot.connectionState == ConnectionState.waiting) {
+        final peopleLoading =
+            _searchFuture == null ||
+            snapshot.connectionState == ConnectionState.waiting;
+        final peopleFailed = !peopleLoading && snapshot.hasError;
+        if (peopleFailed) {
+          logDebug('Search error (${snapshot.error.runtimeType})');
+        }
+        // People already in a chat are listed once, under Chats.
+        final people = (peopleLoading || peopleFailed)
+            ? const <UserModel>[]
+            : (snapshot.data ?? const <UserModel>[])
+                  .where((u) => !chatUids.contains(u.uid))
+                  .toList();
+
+        if (chatMatches.isEmpty && peopleLoading) {
           return const Center(child: KrushSpinner());
         }
-        if (snapshot.hasError) {
-          logDebug('Search error (${snapshot.error.runtimeType})');
+        if (chatMatches.isEmpty && peopleFailed) {
           return _buildEmptyState(
             colors: colors,
             icon: Icons.cloud_off_rounded,
@@ -287,10 +312,7 @@ class _ChatListScreenState extends State<ChatListScreen>
             subtitle: 'Check your connection and try again.',
           );
         }
-
-        final users = snapshot.data ?? const <UserModel>[];
-
-        if (users.isEmpty) {
+        if (chatMatches.isEmpty && people.isEmpty) {
           return _buildEmptyState(
             colors: colors,
             icon: Icons.search_off_rounded,
@@ -300,18 +322,53 @@ class _ChatListScreenState extends State<ChatListScreen>
           );
         }
 
-        return ListView.separated(
+        return ListView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 12.h),
-          itemCount: users.length,
-          separatorBuilder: (_, _) => SizedBox(height: 8.h),
-          itemBuilder: (context, index) {
-            final user = users[index];
-            return _SearchUserCard(
-              user: user,
-              colors: colors,
-              onTap: () => _startChat(user),
-            );
-          },
+          children: [
+            if (chatMatches.isNotEmpty) ...[
+              _SearchSectionLabel(text: 'Chats', colors: colors),
+              for (final chat in chatMatches) ...[
+                _SearchUserCard(
+                  user: chat.otherUser,
+                  colors: colors,
+                  actionLabel: 'Open',
+                  onTap: () => _startChat(chat.otherUser),
+                ),
+                SizedBox(height: 8.h),
+              ],
+            ],
+            if (peopleLoading || peopleFailed || people.isNotEmpty) ...[
+              if (chatMatches.isNotEmpty) SizedBox(height: 8.h),
+              _SearchSectionLabel(text: 'People', colors: colors),
+              if (peopleLoading)
+                Padding(
+                  padding: EdgeInsets.symmetric(vertical: 16.h),
+                  child: const Center(child: KrushSpinner()),
+                )
+              else if (peopleFailed)
+                Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12.h),
+                  child: Text(
+                    'Couldn\'t search for people. Check your connection.',
+                    style: TextStyle(
+                      fontSize: 13.sp,
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                )
+              else
+                for (final user in people) ...[
+                  _SearchUserCard(
+                    user: user,
+                    colors: colors,
+                    actionLabel: 'Message',
+                    onTap: () => _startChat(user),
+                  ),
+                  SizedBox(height: 8.h),
+                ],
+            ],
+          ],
         );
       },
     );
@@ -331,6 +388,7 @@ class _ChatListScreenState extends State<ChatListScreen>
         final chats = (snapshot.data ?? const <ChatPreview>[])
             .where((c) => !_hiddenChatIds.contains(c.chatId))
             .toList();
+        _latestChats = chats;
 
         if (chats.isEmpty) {
           return _buildEmptyState(
@@ -341,6 +399,7 @@ class _ChatListScreenState extends State<ChatListScreen>
           );
         }
         return ListView.builder(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: EdgeInsets.symmetric(horizontal: 0, vertical: 10.h),
           itemCount: chats.length,
           itemBuilder: (context, index) {
@@ -430,9 +489,13 @@ class _ChatListScreenState extends State<ChatListScreen>
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20.r),
         ),
-        title: Text('Delete chat?',
-            style: TextStyle(
-                color: colors.textPrimary, fontWeight: FontWeight.w700)),
+        title: Text(
+          'Delete chat?',
+          style: TextStyle(
+            color: colors.textPrimary,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
         content: Text(
           'This removes the chat with ${chat.otherUser.username} from your list and hides its messages on your side. ${chat.otherUser.username} keeps their copy. It comes back if they message you again.',
           style: TextStyle(color: colors.textSecondary),
@@ -440,13 +503,14 @@ class _ChatListScreenState extends State<ChatListScreen>
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: Text('Cancel',
-                style: TextStyle(color: colors.textSecondary)),
+            child: Text(
+              'Cancel',
+              style: TextStyle(color: colors.textSecondary),
+            ),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text('Delete',
-                style: TextStyle(color: colors.error)),
+            child: Text('Delete', style: TextStyle(color: colors.error)),
           ),
         ],
       ),
@@ -489,6 +553,8 @@ class _ChatListScreenState extends State<ChatListScreen>
   }
 
   void _startChat(UserModel otherUser) {
+    // Otherwise the search field regains focus (and the keyboard) on return.
+    FocusManager.instance.primaryFocus?.unfocus();
     Get.to(
       () => ChatScreen(otherUser: otherUser),
       transition: Transition.rightToLeft,
@@ -524,10 +590,7 @@ class _HeaderAction extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(12.r),
-        child: Padding(
-          padding: EdgeInsets.all(8.r),
-          child: icon,
-        ),
+        child: Padding(padding: EdgeInsets.all(8.r), child: icon),
       ),
     );
   }
@@ -536,14 +599,42 @@ class _HeaderAction extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 // Search user card
 // ─────────────────────────────────────────────────────────────────────────────
+class _SearchSectionLabel extends StatelessWidget {
+  final String text;
+  final AppColors colors;
+
+  const _SearchSectionLabel({required this.text, required this.colors});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(4.w, 4.h, 4.w, 8.h),
+      child: Semantics(
+        header: true,
+        child: Text(
+          text.toUpperCase(),
+          style: TextStyle(
+            fontSize: 12.sp,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 1.2,
+            color: colors.textSecondary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _SearchUserCard extends StatelessWidget {
   final UserModel user;
   final AppColors colors;
+  final String actionLabel;
   final VoidCallback onTap;
 
   const _SearchUserCard({
     required this.user,
     required this.colors,
+    required this.actionLabel,
     required this.onTap,
   });
 
@@ -583,8 +674,7 @@ class _SearchUserCard extends StatelessWidget {
                 ),
               ),
               Container(
-                padding:
-                    EdgeInsets.symmetric(horizontal: 12.w, vertical: 6.h),
+                padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 6.h),
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     colors: [colors.brandTeal, colors.secondary],
@@ -592,7 +682,7 @@ class _SearchUserCard extends StatelessWidget {
                   borderRadius: BorderRadius.circular(20.r),
                 ),
                 child: Text(
-                  'Message',
+                  actionLabel,
                   style: TextStyle(
                     color: Colors.white,
                     fontSize: 12.sp,
@@ -655,7 +745,8 @@ class _ChatTile extends StatelessWidget {
               backgroundColor: colors.brandTeal,
               behavior: SnackBarBehavior.floating,
               shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12.r)),
+                borderRadius: BorderRadius.circular(12.r),
+              ),
             ),
           );
           return false;
@@ -783,9 +874,7 @@ class _ChatTile extends StatelessWidget {
   }) {
     return Container(
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [color, color.withAlpha(200)],
-        ),
+        gradient: LinearGradient(colors: [color, color.withAlpha(200)]),
       ),
       alignment: alignment,
       padding: EdgeInsets.symmetric(horizontal: 24.w),
@@ -828,8 +917,7 @@ class _Avatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final initials =
-        name.isNotEmpty ? name[0].toUpperCase() : '?';
+    final initials = name.isNotEmpty ? name[0].toUpperCase() : '?';
 
     // Generate a stable color per initial
     final hue = (initials.codeUnitAt(0) * 47) % 360;

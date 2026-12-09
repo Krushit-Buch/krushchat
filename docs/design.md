@@ -6,7 +6,9 @@ Base design system: `theme/` (AppColors extension, light/dark themes, ThemeContr
 - **Error states over silent failure.** Send failure: floating snackbar "Message not sent. <reason>" + Retry; input text restored.
 - **Undecryptable messages**: lock icon + italic explanation in the bubble, with a Semantics label. No raw ciphertext shown.
 - **Key-change banner**: below the app bar. Error tint, `gpp_maybe_rounded` icon, live region, "OK" to acknowledge. Sending is blocked until acknowledged.
-- **Search**: 350 ms debounce; loading, error and empty states; no email shown in results.
+- **Search**: 350 ms debounce; loading, error and empty states; no email shown in results. Results split into CHATS (existing chats, matched anywhere in the name, instant, "Open" pill) and PEOPLE (server search, new people only, "Message" pill); spinner only in the section still loading.
+- **Chat screen app bar**: teal bar runs under the status bar (light icons in both themes); back, avatar, name only — no call/video until those features exist.
+- **Edit profile** (Profile › Account): avatar with camera badge + "Change photo", labelled "Display name" field with helper text and 50-char counter, full-width Save (disabled until changed, spinner while saving), "Discard changes?" dialog on back with unsaved edits.
 - **Delete chat**: confirm dialog; the item is removed immediately (optimistic) and restored on failure.
 - **Inputs**: display name max 50 chars with counter; message max 4000.
 - **Lock screen**: notifications use private visibility and a generic body.

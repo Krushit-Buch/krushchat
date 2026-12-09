@@ -51,17 +51,23 @@ class NotificationService {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
 
+    // Listen before getToken(): if getToken() fails (offline, FIS down), a
+    // token issued later still reaches Firestore without an app restart.
+    await _tokenRefreshSub?.cancel();
+    _tokenRefreshSub = _fcm.onTokenRefresh.listen((newToken) async {
+      final current = FirebaseAuth.instance.currentUser?.uid;
+      if (current == null) return;
+      try {
+        await _writeToken(current, newToken);
+        logDebug('FCM token refreshed');
+      } catch (e) {
+        logDebug('FCM token refresh save error (${e.runtimeType})');
+      }
+    });
+
     try {
       final token = await _fcm.getToken();
       if (token != null) await _writeToken(uid, token);
-
-      await _tokenRefreshSub?.cancel();
-      _tokenRefreshSub = _fcm.onTokenRefresh.listen((newToken) async {
-        final current = FirebaseAuth.instance.currentUser?.uid;
-        if (current == null) return;
-        await _writeToken(current, newToken);
-        logDebug('FCM token refreshed');
-      });
     } catch (e) {
       logDebug('FCM token save error (${e.runtimeType})');
     }
@@ -75,10 +81,9 @@ class NotificationService {
       final ref = UserService.privateDoc(uid);
       final stored = (await ref.get()).data()?['fcmToken'];
       if (token != null && stored == token) {
-        await ref.set(
-          {'fcmToken': FieldValue.delete()},
-          SetOptions(merge: true),
-        );
+        await ref.set({
+          'fcmToken': FieldValue.delete(),
+        }, SetOptions(merge: true));
       }
     } catch (e) {
       logDebug('FCM token remove error (${e.runtimeType})');
@@ -107,10 +112,9 @@ class NotificationService {
   }
 
   static Future<void> _writeToken(String uid, String token) async {
-    await UserService.privateDoc(uid).set(
-      {'fcmToken': token},
-      SetOptions(merge: true),
-    );
+    await UserService.privateDoc(
+      uid,
+    ).set({'fcmToken': token}, SetOptions(merge: true));
   }
 
   // ── Private helpers ────────────────────────────────────────────────────────
@@ -119,8 +123,10 @@ class NotificationService {
     await _fcm.requestPermission(alert: true, badge: true, sound: true);
 
     if (!kIsWeb && Platform.isAndroid) {
-      final androidPlugin = _localNotif.resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin>();
+      final androidPlugin = _localNotif
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
       await androidPlugin?.requestNotificationsPermission();
     }
   }
@@ -140,7 +146,8 @@ class NotificationService {
 
     await _localNotif
         .resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin>()
+          AndroidFlutterLocalNotificationsPlugin
+        >()
         ?.createNotificationChannel(
           const AndroidNotificationChannel(
             _channelId,
@@ -179,8 +186,9 @@ class NotificationService {
     if (notification == null) return;
 
     final senderId = message.data['senderId'];
-    final payloadJson =
-        senderId is String ? jsonEncode({'senderId': senderId}) : null;
+    final payloadJson = senderId is String
+        ? jsonEncode({'senderId': senderId})
+        : null;
 
     await _localNotif.show(
       notification.hashCode,

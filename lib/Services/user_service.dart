@@ -42,13 +42,17 @@ class UserService {
   /// Create or repair the profile for [user] and migrate legacy public fields
   /// into the private document. Never overwrites a username, photo or
   /// createdAt that already exists.
-  static Future<void> ensureProfile(User user, {String? preferredName}) async {
+  ///
+  /// Returns true if the profile already existed (with a username) before
+  /// this call, i.e. the account was set up earlier, possibly elsewhere.
+  static Future<bool> ensureProfile(User user, {String? preferredName}) async {
     final ref = publicDoc(user.uid);
     final snap = await ref.get();
     final existing = snap.data() ?? <String, dynamic>{};
 
     final email = user.email?.trim().toLowerCase();
     final existingName = existing['username'] as String?;
+    final existed = existingName != null && existingName.isNotEmpty;
     final name = (existingName != null && existingName.isNotEmpty)
         ? existingName
         : _initialName(user, preferredName);
@@ -57,7 +61,8 @@ class UserService {
       'uid': user.uid,
       'username': name,
       'usernameLower': name.toLowerCase(),
-      if (email != null && email.isNotEmpty) 'emailHash': await emailHash(email),
+      if (email != null && email.isNotEmpty)
+        'emailHash': await emailHash(email),
       if (existing['photoUrl'] == null && isSafePhotoUrl(user.photoURL))
         'photoUrl': user.photoURL,
       if (existing['createdAt'] == null)
@@ -78,6 +83,7 @@ class UserService {
     if (private.isNotEmpty) {
       await privateDoc(user.uid).set(private, SetOptions(merge: true));
     }
+    return existed;
   }
 
   static String _initialName(User user, String? preferredName) {
@@ -96,10 +102,11 @@ class UserService {
 
   static Future<void> updateUsername(String uid, String username) async {
     final name = username.trim();
-    await publicDoc(uid).set(
-      {'uid': uid, 'username': name, 'usernameLower': name.toLowerCase()},
-      SetOptions(merge: true),
-    );
+    await publicDoc(uid).set({
+      'uid': uid,
+      'username': name,
+      'usernameLower': name.toLowerCase(),
+    }, SetOptions(merge: true));
   }
 
   /// Store a small JPEG avatar inline as a data URI.
@@ -111,10 +118,9 @@ class UserService {
     if (dataUri.length > maxInlinePhotoChars) {
       throw const FormatException('Photo is too large.');
     }
-    await publicDoc(uid).set(
-      {'uid': uid, 'photoUrl': dataUri},
-      SetOptions(merge: true),
-    );
+    await publicDoc(
+      uid,
+    ).set({'uid': uid, 'photoUrl': dataUri}, SetOptions(merge: true));
   }
 
   static Future<Map<String, dynamic>?> readPrivate(String uid) async {
@@ -153,8 +159,9 @@ class UserService {
   /// Remote avatars are limited to Google profile photos (Google sign-in).
   /// Any other URL would let a user make every viewer fetch an
   /// attacker-controlled address (IP leak / tracking pixel).
-  static final RegExp _googlePhoto =
-      RegExp(r'^https://lh[0-9]+\.googleusercontent\.com/');
+  static final RegExp _googlePhoto = RegExp(
+    r'^https://lh[0-9]+\.googleusercontent\.com/',
+  );
 
   static bool isSafePhotoUrl(String? url) =>
       url != null && _googlePhoto.hasMatch(url);

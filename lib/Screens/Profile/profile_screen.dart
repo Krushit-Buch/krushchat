@@ -4,6 +4,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:krushchat/Screens/Backup/chat_backup_screen.dart';
 import 'package:krushchat/Screens/Profile/delete_account_screen.dart';
+import 'package:krushchat/Screens/Profile/edit_profile_screen.dart';
 import 'package:krushchat/Services/authentication.dart';
 import 'package:krushchat/controllers/auth_controller.dart';
 import 'package:krushchat/widgets/avatar_image.dart';
@@ -43,44 +44,58 @@ class ProfileScreen extends StatelessWidget {
           // ── Settings section ─────────────────────────────────────────────────
           _SectionLabel(label: 'SETTINGS', colors: colors),
           SizedBox(height: AppTheme.spacingSm.h),
-          _SettingsCard(colors: colors, children: [
-            _ThemeTile(colors: colors),
-          ]),
+          _SettingsCard(
+            colors: colors,
+            children: [_ThemeTile(colors: colors)],
+          ),
 
           SizedBox(height: AppTheme.spacingLg.h),
 
           // ── Security section ─────────────────────────────────────────────────
           _SectionLabel(label: 'SECURITY', colors: colors),
           SizedBox(height: AppTheme.spacingSm.h),
-          _SettingsCard(colors: colors, children: [
-            _ChatBackupTile(colors: colors),
-          ]),
+          _SettingsCard(
+            colors: colors,
+            children: [_ChatBackupTile(colors: colors)],
+          ),
 
           SizedBox(height: AppTheme.spacingLg.h),
 
           // ── Account section ──────────────────────────────────────────────────
           _SectionLabel(label: 'ACCOUNT', colors: colors),
           SizedBox(height: AppTheme.spacingSm.h),
-          _SettingsCard(colors: colors, children: [
-            _LogoutTile(colors: colors),
-          ]),
+          _SettingsCard(
+            colors: colors,
+            children: [
+              _EditProfileTile(colors: colors),
+              Divider(
+                height: 1,
+                indent: AppTheme.spacingMd.w,
+                endIndent: AppTheme.spacingMd.w,
+                color: colors.textSecondary.withAlpha(30),
+              ),
+              _LogoutTile(colors: colors),
+            ],
+          ),
 
           SizedBox(height: AppTheme.spacingLg.h),
 
           // ── About section ────────────────────────────────────────────────────
           _SectionLabel(label: 'ABOUT', colors: colors),
           SizedBox(height: AppTheme.spacingSm.h),
-          _SettingsCard(colors: colors, children: [
-            _PrivacyPolicyTile(colors: colors),
-          ]),
+          _SettingsCard(
+            colors: colors,
+            children: [_PrivacyPolicyTile(colors: colors)],
+          ),
 
           // Kept apart from Sign Out so it can't be hit by mistake.
           SizedBox(height: AppTheme.spacingLg.h),
           _SectionLabel(label: 'DANGER ZONE', colors: colors),
           SizedBox(height: AppTheme.spacingSm.h),
-          _SettingsCard(colors: colors, children: [
-            _DeleteAccountTile(colors: colors),
-          ]),
+          _SettingsCard(
+            colors: colors,
+            children: [_DeleteAccountTile(colors: colors)],
+          ),
 
           SizedBox(height: AppTheme.spacingXxl.h),
         ],
@@ -112,8 +127,7 @@ class _UserHeader extends StatelessWidget {
         : (fallbackName.isNotEmpty ? fallbackName : 'User');
     final email = user?.email ?? '';
     // Profile photo comes from Firestore (supports inline avatars).
-    final image =
-        avatarImageProvider(auth.myPhotoUrl.value ?? user?.photoURL);
+    final image = avatarImageProvider(auth.myPhotoUrl.value ?? user?.photoURL);
 
     return Column(
       children: [
@@ -181,7 +195,8 @@ class _VerifiedBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // Google users are always pre-verified; email users need explicit check
-    final isVerified = user.emailVerified ||
+    final isVerified =
+        user.emailVerified ||
         user.providerData.any((p) => p.providerId == 'google.com');
 
     return Container(
@@ -311,14 +326,16 @@ class _ThemeTile extends StatelessWidget {
                         color: colors.textPrimary,
                       ),
                     ),
-                    Obx(() => Text(
-                          ThemeController.to.modeLabel,
-                          style: TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: 12.sp,
-                            color: colors.textSecondary,
-                          ),
-                        )),
+                    Obx(
+                      () => Text(
+                        ThemeController.to.modeLabel,
+                        style: TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 12.sp,
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -338,9 +355,7 @@ class _ThemeTile extends StatelessWidget {
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                 ),
-                side: BorderSide(
-                  color: colors.primary.withAlpha(80),
-                ),
+                side: BorderSide(color: colors.primary.withAlpha(80)),
                 textStyle: TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 12.sp,
@@ -418,17 +433,14 @@ class _LogoutTile extends StatelessWidget {
         title: const Text('Sign Out'),
         content: const Text('Are you sure you want to sign out?'),
         actions: [
-          TextButton(
-            onPressed: () => Get.back(),
-            child: const Text('Cancel'),
-          ),
+          TextButton(onPressed: () => Get.back(), child: const Text('Cancel')),
           TextButton(
             onPressed: () async {
               Get.back(); // Close dialog
-              
+
               // Show loading overlay or simply clear stack immediately
               Get.until((route) => route.isFirst);
-              
+
               await Authentication.logout();
             },
             style: TextButton.styleFrom(foregroundColor: colors.error),
@@ -478,10 +490,7 @@ class _PrivacyPolicyTile extends StatelessWidget {
         horizontal: AppTheme.spacingMd.w,
         vertical: AppTheme.spacingXs.h,
       ),
-      leading: _SettingsIcon(
-        icon: Icons.privacy_tip_outlined,
-        colors: colors,
-      ),
+      leading: _SettingsIcon(icon: Icons.privacy_tip_outlined, colors: colors),
       title: Text(
         'Privacy Policy',
         style: TextStyle(
@@ -525,10 +534,7 @@ class _ChatBackupTile extends StatelessWidget {
         horizontal: AppTheme.spacingMd.w,
         vertical: AppTheme.spacingXs.h,
       ),
-      leading: _SettingsIcon(
-        icon: Icons.cloud_sync_outlined,
-        colors: colors,
-      ),
+      leading: _SettingsIcon(icon: Icons.cloud_sync_outlined, colors: colors),
       title: Text(
         'Chat backup',
         style: TextStyle(
@@ -552,6 +558,48 @@ class _ChatBackupTile extends StatelessWidget {
         size: 20.sp,
       ),
       onTap: () => Get.to(() => const ChatBackupScreen()),
+    );
+  }
+}
+
+// ── Edit Profile Tile ───────────────────────────────────────────────────────────
+
+class _EditProfileTile extends StatelessWidget {
+  final AppColors colors;
+
+  const _EditProfileTile({required this.colors});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      contentPadding: EdgeInsets.symmetric(
+        horizontal: AppTheme.spacingMd.w,
+        vertical: AppTheme.spacingXs.h,
+      ),
+      leading: _SettingsIcon(icon: Icons.edit_outlined, colors: colors),
+      title: Text(
+        'Edit profile',
+        style: TextStyle(
+          fontFamily: 'Inter',
+          fontSize: 15.sp,
+          fontWeight: FontWeight.w500,
+          color: colors.textPrimary,
+        ),
+      ),
+      subtitle: Text(
+        'Change your name and photo',
+        style: TextStyle(
+          fontFamily: 'Inter',
+          fontSize: 12.sp,
+          color: colors.textSecondary,
+        ),
+      ),
+      trailing: Icon(
+        Icons.chevron_right_rounded,
+        color: colors.textSecondary,
+        size: 20.sp,
+      ),
+      onTap: () => Get.to(() => const EditProfileScreen()),
     );
   }
 }

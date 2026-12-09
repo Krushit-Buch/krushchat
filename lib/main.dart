@@ -86,6 +86,16 @@ class MyApp extends StatelessWidget {
           defaultTransition: Transition.fadeIn,
           transitionDuration: const Duration(milliseconds: 250),
 
+          // iOS keyboards have no dismiss key and Flutter text fields don't
+          // unfocus on outside taps on mobile. A tap on empty space closes
+          // the keyboard; taps on buttons/fields still go to them (deeper
+          // recognizers win the gesture arena).
+          builder: (context, child) => GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+            child: child,
+          ),
+
           // ── Auth-gated home ──────────────────────────────────────────────
           home: Obx(() {
             final authCtrl = AuthController.to;

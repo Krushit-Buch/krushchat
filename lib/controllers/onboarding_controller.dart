@@ -47,4 +47,14 @@ class OnboardingController extends GetxController {
   static bool isDone(String uid) {
     return GetStorage().read<bool>('onboarding_$uid') == true;
   }
+
+  /// This device created the profile for [uid] and owes it onboarding.
+  /// Keeps onboarding showing if the user quits halfway and reopens the app.
+  static void markPending(String uid) {
+    GetStorage().write('onboarding_pending_$uid', true);
+  }
+
+  static bool isPending(String uid) {
+    return GetStorage().read<bool>('onboarding_pending_$uid') == true;
+  }
 }

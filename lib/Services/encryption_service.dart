@@ -42,12 +42,12 @@ class EncryptedPayload {
   });
 
   Map<String, dynamic> toMap() => {
-        'content': content,
-        'iv': iv,
-        'senderKey': senderKey,
-        'recipientKey': recipientKey,
-        'v': version,
-      };
+    'content': content,
+    'iv': iv,
+    'senderKey': senderKey,
+    'recipientKey': recipientKey,
+    'v': version,
+  };
 }
 
 enum DecryptError {
@@ -57,6 +57,10 @@ enum DecryptError {
 
   /// Ciphertext failed authentication or keys are unavailable.
   failed,
+
+  /// Legacy plaintext message (`encrypted == false`, pre-E2EE builds).
+  /// Its stored text is never shown; the docs were purged server-side.
+  legacyPlaintext,
 }
 
 class DecryptResult {
@@ -75,6 +79,8 @@ class DecryptResult {
             'chat backup (Profile › Chat backup) to read it.';
       case DecryptError.failed:
         return 'Couldn\'t decrypt this message.';
+      case DecryptError.legacyPlaintext:
+        return 'This message was sent before encryption and has been removed.';
     }
   }
 }
@@ -151,9 +157,11 @@ class EncryptionService {
   /// passes it after checking for a chat backup to restore; everywhere else
   /// a missing key just means "not ready".
   Future<void> initKeyPair(String uid, {bool allowGenerate = false}) async {
-    for (var running = _initFuture;
-        running != null && _initUid == uid;
-        running = _initFuture) {
+    for (
+      var running = _initFuture;
+      running != null && _initUid == uid;
+      running = _initFuture
+    ) {
       await running;
       // That run loaded a key, or this caller can't create one anyway.
       if (_myUid != uid || _myKeyPair != null || !allowGenerate) return;
@@ -186,11 +194,17 @@ class EncryptionService {
         if (privHex != null) {
           // Never regenerate when a private key exists. Re-derive the public
           // key from it (repairs a missing/corrupt stored public key).
-          final keyPair = await _x25519.newKeyPairFromSeed(_hexToBytes(privHex));
-          final derivedPub =
-              _bytesToHex((await keyPair.extractPublicKey()).bytes);
+          final keyPair = await _x25519.newKeyPairFromSeed(
+            _hexToBytes(privHex),
+          );
+          final derivedPub = _bytesToHex(
+            (await keyPair.extractPublicKey()).bytes,
+          );
           if (derivedPub != pubHex) {
-            await _storage.write(key: _pubKeyStorageKey(uid), value: derivedPub);
+            await _storage.write(
+              key: _pubKeyStorageKey(uid),
+              value: derivedPub,
+            );
           }
           if (_myUid != uid) return;
           _myKeyPair = keyPair;
@@ -199,8 +213,9 @@ class EncryptionService {
         } else {
           final keyPair = await _x25519.newKeyPair();
           final pub = await keyPair.extractPublicKey();
-          final newPrivHex =
-              _bytesToHex(await keyPair.extractPrivateKeyBytes());
+          final newPrivHex = _bytesToHex(
+            await keyPair.extractPrivateKeyBytes(),
+          );
           final newPubHex = _bytesToHex(pub.bytes);
           await _storage.write(key: _privKeyStorageKey(uid), value: newPrivHex);
           await _storage.write(key: _pubKeyStorageKey(uid), value: newPubHex);
@@ -220,10 +235,10 @@ class EncryptionService {
       final doc = await _firestore.collection('users').doc(uid).get();
       if (_myUid != uid) return;
       if (doc.data()?['publicKey'] != _myPublicKeyHex) {
-        await _firestore.collection('users').doc(uid).set(
-          {'uid': uid, 'publicKey': _myPublicKeyHex},
-          SetOptions(merge: true),
-        );
+        await _firestore.collection('users').doc(uid).set({
+          'uid': uid,
+          'publicKey': _myPublicKeyHex,
+        }, SetOptions(merge: true));
         logDebug('E2EE: public key published');
       }
     } catch (e) {
@@ -270,8 +285,9 @@ class EncryptionService {
   Future<Keyring?> exportKeyring(String uid) async {
     final priv = await _storage.read(key: _privKeyStorageKey(uid));
     if (priv == null || !_keyHexPattern.hasMatch(priv)) return null;
-    final retired =
-        _decodeRetired(await _storage.read(key: _retiredStorageKey(uid)));
+    final retired = _decodeRetired(
+      await _storage.read(key: _retiredStorageKey(uid)),
+    );
     return Keyring(current: priv, retired: retired);
   }
 
@@ -287,7 +303,9 @@ class EncryptionService {
     if (local == null) {
       merged = restored;
       await _storage.write(
-          key: _privKeyStorageKey(uid), value: restored.current);
+        key: _privKeyStorageKey(uid),
+        value: restored.current,
+      );
       await _storage.write(
         key: _pubKeyStorageKey(uid),
         value: await KeyBackupCrypto.publicKeyOf(restored.current),
@@ -344,16 +362,21 @@ class EncryptionService {
     if (_myKeyPair == null) await initKeyPair(senderUid);
     if (_myKeyPair == null || _myPublicKeyHex == null) {
       throw const E2eeUnavailableException(
-          'Encryption keys are not ready on this device. Try again.');
+        'Encryption keys are not ready on this device. Try again.',
+      );
     }
     if (!isValidPublicKey(recipientKey)) {
       throw const E2eeUnavailableException(
-          'This user hasn\'t set up secure messaging yet. '
-          'They need to open KrushChat once.');
+        'This user hasn\'t set up secure messaging yet. '
+        'They need to open KrushChat once.',
+      );
     }
 
     final key = await _deriveKey(
-        currentVersion, _MyKey(_myKeyPair!, _myPublicKeyHex!), recipientKey!);
+      currentVersion,
+      _MyKey(_myKeyPair!, _myPublicKeyHex!),
+      recipientKey!,
+    );
     final box = await _aes.encrypt(
       utf8.encode(plaintext),
       secretKey: key,
@@ -385,9 +408,12 @@ class EncryptionService {
     final cached = cacheId == null ? null : _plainCache[cacheId];
     if (cached != null) return cached;
 
-    // Legacy plaintext (sent by old builds when no key was available).
+    // Legacy plaintext from pre-E2EE builds. Never display server-stored
+    // plaintext: rules forbid new plaintext and old docs were purged
+    // (functions/scripts/purge_legacy_plaintext.js), so anything still
+    // marked unencrypted is stale cache or tampered data.
     if (data['encrypted'] == false) {
-      return DecryptResult.ok(data['content'] as String? ?? '');
+      return const DecryptResult.fail(DecryptError.legacyPlaintext);
     }
 
     if (_myKeyPair == null) await initKeyPair(myUid);
@@ -431,7 +457,10 @@ class EncryptionService {
           result = const DecryptResult.fail(DecryptError.failed);
         } else {
           final key = await _deriveKey(
-              1, _MyKey(_myKeyPair!, _myPublicKeyHex!), peerKey);
+            1,
+            _MyKey(_myKeyPair!, _myPublicKeyHex!),
+            peerKey,
+          );
           result = await _open(cipherHex, ivHex, key, const []);
         }
       }
@@ -495,8 +524,10 @@ class EncryptionService {
 
     final shared = await _x25519.sharedSecretKey(
       keyPair: mine.pair,
-      remotePublicKey:
-          SimplePublicKey(_hexToBytes(peerKeyHex), type: KeyPairType.x25519),
+      remotePublicKey: SimplePublicKey(
+        _hexToBytes(peerKeyHex),
+        type: KeyPairType.x25519,
+      ),
     );
     final sharedBytes = await shared.extractBytes();
     if (sharedBytes.every((b) => b == 0)) {
