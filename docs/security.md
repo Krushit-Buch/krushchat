@@ -14,13 +14,17 @@ Last updated: 2026-12-09 (legacy plaintext cleanup, branch `fix/firebase-version
 ## Encryption (E2EE)
 
 - X25519 key pair per device. Private key in `flutter_secure_storage` (Android Keystore / iOS Keychain). Public key on `users/{uid}.publicKey`.
-- v2 message key: `HKDF-SHA256(X25519(myPriv, peerPub), salt="krushchat-e2ee-v2", info=sorted(pubA,pubB) joined by ":")`.
+- **v3 (sent since v0.2 step 3, direct and group):** random 256-bit content key per message; content AES-256-GCM with AAD `krushchat-v3|<context>|<senderId>`. The content key is wrapped for every member and the sender with `HKDF-SHA256(X25519(senderPriv, memberPub), salt "krushchat-e2ee-v3-wrap", info sorted pubkeys)`; wrap AAD `krushchat-v3-wrap|<context>|<senderId>|<memberUid>|SHA-256(iv‖ct‖tag)`. Context = `m|chatId|messageId` or `t|chatId` (group title). Effects: a wrap can't be moved to another member's slot, a message or preview can't be replayed into another chat or message id, and the content can't be swapped under existing wraps. Rules additionally bind `senderId` to the caller and `lastMsg` to a message by the same sender.
+- **Sender authenticity inside a group is not cryptographic:** any member holds the content key, so a malicious member with a modified client could re-encrypt and claim another sender's id at the crypto layer. Firestore rules prevent it (`senderId == request.auth.uid`), so it needs a server compromise. Signatures are a possible later hardening.
+- **Group membership is server-controlled:** the server (or the admin) decides who is in `participants`, and clients encrypt to whoever is listed. A compromised server could add a member and receive future messages (the "ghost member" problem). Mitigation today: member list visible in Group info; key changes require acknowledgment. No signed membership.
+- **No forward secrecy / post-compromise security:** static X25519 keys. A stolen private key decrypts everything sent to it.
+- v2 message key (decrypt-only since step 3): `HKDF-SHA256(X25519(myPriv, peerPub), salt="krushchat-e2ee-v2", info=sorted(pubA,pubB) joined by ":")`.
 - AES-256-GCM, random 96-bit nonce, AAD = `chatId|senderId` (ciphertext can't be moved to another chat/sender).
 - Each message stores `senderKey` + `recipientKey`, so the other side's history survives a peer key rotation.
-- No plaintext fallback: send fails if the recipient has no valid public key. Rules reject `encrypted != true` / `v != 2`.
+- No plaintext fallback: send fails if any recipient has no valid public key. Rules reject `encrypted != true` and versions other than 2 (direct only) / 3.
 - All-zero shared secret (low-order point) rejected.
 - v1 (legacy): raw X25519 output as AES key, no AAD. Decrypt-only.
-- Key change warning: peer key pinned on first use (TOFU); chat shows a banner when it changes, and sending is blocked until the user acknowledges it.
+- Key change warning: peer key pinned on first use (TOFU); chat shows a banner when it changes, and sending is blocked until the user acknowledges it. Groups: the banner lists every changed member; create/rename/add are blocked too. First-seen keys of new group members are pinned silently (TOFU).
 - Key init is serialized (one run per uid). An existing private key is never overwritten; the public key is re-derived from it if the stored copy is missing. A key is only generated after the backup check (`allowGenerate`), so a restore can't be pre-empted by a fresh key.
 
 ## Key backup (optional, user-enabled)
@@ -41,8 +45,9 @@ Last updated: 2026-12-09 (legacy plaintext cleanup, branch `fix/firebase-version
 |---|---|---|
 | username, usernameLower, photoUrl, publicKey, emailHash (SHA-256 of lowercased email) | `users/{uid}` | Signed-in users (`get`; `list` limited to 20) |
 | email, fcmToken, currentSessionId, onboardingDone | `users/{uid}/private/account` | Owner only |
-| Message ciphertext, nonce, public keys | `chats/{id}/messages` | Two participants |
-| Last message (encrypted), unread counts, clearedAt/deletedAt | `chats/{id}` | Two participants |
+| Message ciphertext, nonce, public keys, per-member key wraps | `chats/{id}/messages` | Chat members |
+| Last message (encrypted), unread counts, clearedAt/deletedAt | `chats/{id}` | Chat members |
+| Group member uids, admin uid, created time (plaintext metadata); group title (encrypted) | `chats/g-…` | Group members |
 | Private key, retired private keys, backup wrapping key | Secure storage | Device only, excluded from OS backup |
 | Encrypted keyring (salt, nonce, ciphertext, KDF params, current public key) | `users/{uid}/private/keyBackup` | Owner only; server can't decrypt |
 | Backup "update pending" flag | GetStorage | Device only (non-secret) |
@@ -50,7 +55,7 @@ Last updated: 2026-12-09 (legacy plaintext cleanup, branch `fix/firebase-version
 | Email code hash (SHA-256 of uid:code), attempts, send times | `emailVerifications/{uid}` | Server only (default-deny); deleted on success or after 1 day |
 | Send counters keyed by SHA-256 of canonical email; global counter | `emailSendLimits/*` | Server only; deleted after 1 day |
 
-Push notifications: title = sender name, body = "New message". Payload holds only `senderId`, `chatId`. Lock-screen visibility `private`.
+Push notifications: title = sender name, body = "New message" / "New group message" (group title is never sent). Payload holds only `senderId`, `chatId`. Lock-screen visibility `private`.
 
 Logs: all logging goes through `logDebug` (no-op in release). No plaintext, uids, emails or tokens are logged.
 
@@ -63,7 +68,8 @@ Logs: all logging goes through `logDebug` (no-op in release). No plaintext, uids
 - `users/{uid}/private/keyBackup`: owner read/delete; create/update needs `verified()`, exact field set, `v == 1`, hex salt (32) / nonce (24) / publicKey (64), ciphertext hex ≤ 8192, method-specific `kdf` bounds, `updatedAt == request.time`. Emulator-tested 22/22 (2026-12-08). **Not deployed.**
 - `chats/{a_b}`: membership from exact `chatId.split('_')`; participants must equal the id pair; field allow-list; legacy fields can only be kept or removed; `lastMsg` must be v2 ciphertext with `senderId` = caller; no deletes.
 - Per-user maps: `clearedAt`/`deletedAt` — only your own entry, only `request.time`. `unread` — your own entry only to 0; the peer's only +1. `lastTimestamp` — unchanged or `request.time`.
-- `messages`: create requires encrypted v2 shape, hex fields, `timestamp == request.time`, `status == {read:false}`; only the recipient can set `status.read = true`; no deletes.
+- `chats/g-…` (groups, **not deployed**): create needs `verified()`, exact keys, 2–32 unique members incl. creator, `admin == creator`, title `meta` wrapped for exactly the members, server timestamps. Update is one of: activity (own `lastMsg` from an existing message I sent, per-user maps as above, others' `unread` only alongside a new message — +1 not checkable); admin edit (participants/meta only, new members require a re-sealed `meta`); leave (remove only myself, admin handed to a remaining member). Read needs membership. No deletes.
+- `messages`: create requires encrypted v3 shape (wraps ⊆ current members, include the sender; direct also both of the pair) or v2 (direct only), hex fields, `timestamp == request.time`, `status == {read:false}`; only the recipient can set `status.read = true` (direct only); a sender can delete their own messages (account deletion).
 - Validated with `firebase_validate_security_rules` (OK, re-validated after the ECC round). **Deployed 2026-12-08.** Old app builds (plaintext/v1 messages) can no longer send. Rollback: Firebase Console → Firestore → Rules history.
 
 ## Review log
@@ -239,3 +245,21 @@ Decision (user): **delete**, not redact. Rules already block new plaintext.
 - Onboarding backfill writes `private/account.onboardingDone: true` (owner-only, bool-checked in rules). Local `onboarding_pending_<uid>` flag in GetStorage is a non-sensitive bool.
 - Leaks: `EditProfileScreen` disposes its text controller (listener goes with it); no new streams.
 - `flutter analyze`: 0 errors/warnings (10 old infos). Tests 28/28.
+
+### 2026-12-11 — Group chats + v3 messages (v0.2 step 3)
+Scope: `message_crypto.dart`, encryption/chat/group/user services, account deletion (app + web), `onNewMessage`, push routing, CHATS rules, new screens. Checks: `flutter analyze` (0 errors/warnings), unit tests 52/52 (crypto 16), rules emulator 78/78 + key-backup 22/22, rules validator OK. ECC security-reviewer: no critical/high.
+
+Fixed:
+- **M: one member could block the group.** A low-order published `publicKey` made every seal throw. Now `MessageCrypto` throws `BadRecipientKeyError(uid)`; send/create/rename/add name the member ("…'s security key can't be used… admin can remove them").
+- **M: offline reads could silently drop members.** `fetchProfiles` used the cache when offline, so an uncached member got no wrap (or was dropped from `participants` by rename/add). Now server-only by default (`allowCache` only for display names); group sends fail offline with a clear message.
+- **L: no key commitment.** AES-GCM isn't key-committing, so a malicious sender could make one ciphertext open to different texts for different members. `content` now starts with `HMAC-SHA256(CEK, "krushchat-v3-commit|context")`, checked (constant time) before decrypting; the digest covers it. Rules: content ≥ 96 hex.
+- **L: TOFU check failed open before keys were loaded** (`hasPeerKeyChanged` returns false without keys; cold start from a push). Every send/create/rename/add now calls `EncryptionService.ensureKeys` first.
+- **L: account deletion left messages in groups already left** (unreachable through the chat) and the leave write could fail on a concurrent membership change. Added a collection-group rule (`/{path=**}/messages`: list/delete own messages only, query must filter `senderId`, limit ≤ 400) and a final sweep (app + web). The leave is re-read in a transaction; a removal during the sweep is tolerated. Needs the `senderId` collection-group index (`firestore.indexes.json` fieldOverrides).
+- **L: rename dialog disposed its controller during the exit animation.** Moved into `_RenameDialog` (owns and disposes it).
+
+Open / accepted:
+- **Sender key not pinned on open.** A malicious server could post a message with `senderId = S` and its own `senderKey`; members would show it as from S. Checking `senderKey` against the pinned key would flag every old message after a legitimate key change, so it needs a per-message "unverified sender" state. Deferred (with safety numbers).
+- No rules deny-list for known low-order X25519 encodings (client handles them; adding the list is cheap hardening).
+- Ghost-member risk (server controls `participants`), no forward secrecy, unread inflation by members, the removed member keeps the old title wrap, orphan empty groups, and AAD fields joined with `|` (uids contain no `|`, so no collision was found) — see Encryption above and `project_context.md`.
+- `lastMsg` copies in groups you left keep your (encrypted) preview until the next message; not reachable after leaving.
+

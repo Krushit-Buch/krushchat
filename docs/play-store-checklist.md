@@ -1,6 +1,6 @@
 # Play Store checklist
 
-Last updated: 2026-12-08. Policy items are **not verified against current Play Console policy**. Re-check via web search before any release work.
+Last updated: 2026-12-11. Policy items are **not verified against current Play Console policy**. Re-check via web search before any release work.
 
 | Item | Status | Notes |
 |---|---|---|
@@ -20,3 +20,4 @@ Last updated: 2026-12-08. Policy items are **not verified against current Play C
 | Email verification (v0.2) | ⚠️ Not deployed | Sign-up code emails are sent via Gmail. Data safety: no new data type (email address is already declared; code hashes + send counters are account management/security). Privacy policy text updated locally (verification records, Gmail delivery, 7-day deletion of unverified sign-ups); **redeploy hosting together with the functions**. |
 | Chat key backup (v0.2) | ⚠️ Not deployed | Optional, user-enabled. Stores only an encrypted copy of the user's encryption keys (`users/{uid}/private/keyBackup`); KrushChat can't decrypt it. Data safety: no new user-visible data type (E2EE material, like message content). Deleted with the account (app, web page). Privacy policy updated locally — **redeploy hosting with the rules**. No new permissions (clipboard write needs none). |
 
+| Group chats (v0.2) | ⚠️ Not deployed | Up to 32 members, E2EE messages and name. Data safety: no new data type (member account IDs are already-declared User IDs; group name is E2EE content). Privacy policy + deletion page updated locally (groups, admin, leave-on-deletion; effective date 11 Dec 2026) — **redeploy hosting with the rules and functions**. No new permissions. |

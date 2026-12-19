@@ -18,7 +18,7 @@
     </header>
 
     <h1>Privacy Policy</h1>
-    <p class="lead">Effective 8 December 2026</p>
+    <p class="lead">Effective 11 December 2026</p>
 
     <section class="card" aria-labelledby="summary-heading">
       <h2 id="summary-heading">In short</h2>
@@ -50,7 +50,7 @@
 
     <section id="who" aria-labelledby="who-heading">
       <h2 id="who-heading">1. Who we are</h2>
-      <p>KrushChat is a private one-to-one messaging app for Android, published by Krushit Buch ("we", "us"). Krushit Buch is responsible for your data in KrushChat. This policy explains what data the app and its backend handle, and why. It applies to the KrushChat app and to this website.</p>
+      <p>KrushChat is a private messaging app for Android, for one-to-one chats and small groups (up to 32 people),, published by Krushit Buch ("we", "us"). Krushit Buch is responsible for your data in KrushChat. This policy explains what data the app and its backend handle, and why. It applies to the KrushChat app and to this website.</p>
       <p>Questions or requests: <a href="mailto:krushchat.support@gmail.com">krushchat.support@gmail.com</a>.</p>
     </section>
 
@@ -79,7 +79,8 @@
       <ul>
         <li><strong>Message content</strong> is encrypted on your phone before it is sent. Our servers store only the encrypted text.</li>
         <li>For each message we also store: who sent it, who it is for, the encryption key identifiers used, when it was sent, and whether it was read.</li>
-        <li>For each chat we store: the two participants' account IDs, the latest message (encrypted) and its sender, timestamps, unread counts, and when either person cleared or removed the chat.</li>
+        <li>For each chat we store: the members' account IDs, the latest message (encrypted) and its sender, timestamps, unread counts, and when each person cleared or removed the chat.</li>
+        <li>For each group we also store: which member is the admin and when the group was created. The <strong>group name is encrypted</strong> on your phone like messages; we can't read it. Group notifications say "New group message" and never include the group name.</li>
       </ul>
 
       <h3>Device and technical data</h3>
@@ -159,12 +160,12 @@
       </ul>
 
       <h3>What is deleted, immediately</h3>
-      <p>Your profile (username, photo, email, public key), your encrypted chat backup, every message you sent, chat previews you wrote, your notification token and session data, and your sign-in account. In-app deletion also erases your keys and KrushChat data on that phone.</p>
+      <p>Your profile (username, photo, email, public key), your encrypted chat backup, every message you sent, chat previews you wrote, your notification token and session data, and your sign-in account. You are removed from every group you are in (if you were the admin, another member becomes admin). In-app deletion also erases your keys and KrushChat data on that phone.</p>
 
       <h3>What is kept</h3>
       <ul>
         <li>Messages other people sent you stay in their chat history. They are encrypted, so we can't read them.</li>
-        <li>The other person's chat record stays, so their history keeps working. It holds your account ID (a random identifier, not your name or email), unread counts and timestamps.</li>
+        <li>The other person's chat record stays, so their history keeps working. It holds your account ID (a random identifier, not your name or email), unread counts and timestamps. Group records keep their remaining members.</li>
       </ul>
       <p>We don't keep backups of deleted accounts. Google may keep limited service logs for a short period as part of operating Firebase.</p>
     </section>

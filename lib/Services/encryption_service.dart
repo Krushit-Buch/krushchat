@@ -5,6 +5,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:krushchat/Services/key_backup_crypto.dart';
+import 'package:krushchat/Services/message_crypto.dart';
 import 'package:krushchat/utils/log.dart';
 
 /// Thrown when a message cannot be encrypted (no local keys, or the
@@ -17,40 +18,20 @@ class E2eeUnavailableException implements Exception {
   String toString() => message;
 }
 
-/// Ciphertext + metadata stored on a message (and on `chats/{id}.lastMsg`).
-class EncryptedPayload {
-  /// Hex of AES-GCM ciphertext with the 16-byte MAC appended.
-  final String content;
-
-  /// Hex of the 12-byte AES-GCM nonce.
-  final String iv;
-
-  /// Sender's X25519 public key (hex) at send time.
-  final String senderKey;
-
-  /// Recipient's X25519 public key (hex) at send time.
-  final String recipientKey;
-
-  final int version;
-
-  const EncryptedPayload({
-    required this.content,
-    required this.iv,
-    required this.senderKey,
-    required this.recipientKey,
-    required this.version,
-  });
-
-  Map<String, dynamic> toMap() => {
-    'content': content,
-    'iv': iv,
-    'senderKey': senderKey,
-    'recipientKey': recipientKey,
-    'v': version,
-  };
+/// A member's published public key is unusable (low-order point), so nobody
+/// can encrypt to them. [uid] names who to remove or ask to reinstall.
+class E2eeBadRecipientKeyException implements Exception {
+  final String uid;
+  const E2eeBadRecipientKeyException(this.uid);
+  @override
+  String toString() => 'Unusable security key.';
 }
 
 enum DecryptError {
+  /// v3 message with no key for this user (sent before they joined the
+  /// group). Callers normally hide these.
+  notForMe,
+
   /// Message was encrypted for a key this device no longer has
   /// (reinstall / new device). It can never be decrypted here.
   keyChanged,
@@ -81,6 +62,8 @@ class DecryptResult {
         return 'Couldn\'t decrypt this message.';
       case DecryptError.legacyPlaintext:
         return 'This message was sent before encryption and has been removed.';
+      case DecryptError.notForMe:
+        return 'Sent before you joined.';
     }
   }
 }
@@ -94,7 +77,12 @@ class _MyKey {
 
 /// End-to-end encryption.
 ///
-/// Scheme (v2):
+/// Sending (v3, all chats): a random content key per message, wrapped for
+/// every member with their X25519 key. See [MessageCrypto].
+///
+/// Decrypt-only older formats.
+///
+/// v2:
 ///   * Each device holds an X25519 key pair. The private key never leaves
 ///     secure storage; the public key is published to `users/{uid}.publicKey`.
 ///   * Message key = HKDF-SHA256(X25519(myPriv, peerPub),
@@ -114,7 +102,6 @@ class EncryptionService {
   static final EncryptionService instance = EncryptionService._internal();
   EncryptionService._internal();
 
-  static const int currentVersion = 2;
   static final RegExp _keyHexPattern = RegExp(r'^[0-9a-f]{64}$');
 
   final _x25519 = X25519();
@@ -353,56 +340,107 @@ class EncryptionService {
 
   // ── Encryption ────────────────────────────────────────────────────────────
 
-  Future<EncryptedPayload> encryptMessage({
+  /// Encrypts [plaintext] (v3) for [recipients] (uid → public key hex) and
+  /// this device. [context] comes from [MessageCrypto.messageContext] or
+  /// [MessageCrypto.groupInfoContext]. Never falls back to plaintext.
+  Future<Map<String, dynamic>> seal({
     required String plaintext,
-    required String chatId,
+    required String context,
     required String senderUid,
-    required String? recipientKey,
+    required Map<String, String?> recipients,
   }) async {
-    if (_myKeyPair == null) await initKeyPair(senderUid);
-    if (_myKeyPair == null || _myPublicKeyHex == null) {
+    if (_myKeyPair == null || _myUid != senderUid) await initKeyPair(senderUid);
+    if (_myKeyPair == null || _myPublicKeyHex == null || _myUid != senderUid) {
       throw const E2eeUnavailableException(
         'Encryption keys are not ready on this device. Try again.',
       );
     }
-    if (!isValidPublicKey(recipientKey)) {
+    final to = <String, String>{};
+    for (final r in recipients.entries) {
+      if (r.key == senderUid) continue;
+      if (!isValidPublicKey(r.value)) {
+        throw const E2eeUnavailableException(
+          'Someone in this chat hasn\'t set up secure messaging yet. '
+          'They need to open KrushChat once.',
+        );
+      }
+      to[r.key] = r.value!;
+    }
+    to[senderUid] = _myPublicKeyHex!;
+    try {
+      return await MessageCrypto.seal(
+        plaintext: plaintext,
+        context: context,
+        senderUid: senderUid,
+        senderPair: _myKeyPair!,
+        senderPublicHex: _myPublicKeyHex!,
+        recipients: to,
+        wrapKeyCache: _keyCache,
+      );
+    } on BadRecipientKeyError catch (e) {
+      throw E2eeBadRecipientKeyException(e.uid);
+    } on ArgumentError {
       throw const E2eeUnavailableException(
-        'This user hasn\'t set up secure messaging yet. '
-        'They need to open KrushChat once.',
+        'Couldn\'t encrypt for everyone in this chat.',
       );
     }
+  }
 
-    final key = await _deriveKey(
-      currentVersion,
-      _MyKey(_myKeyPair!, _myPublicKeyHex!),
-      recipientKey!,
-    );
-    final box = await _aes.encrypt(
-      utf8.encode(plaintext),
-      secretKey: key,
-      aad: _aad(chatId, senderUid),
-    );
+  /// Loads this device's keys for [uid] if needed. Key-change checks
+  /// ([hasPeerKeyChanged]) answer "unchanged" until keys are loaded, so every
+  /// send path calls this first (cold start from a notification tap).
+  Future<void> ensureKeys(String uid) async {
+    if (_myUid != uid || _myKeyPair == null) await initKeyPair(uid);
+    if (_myUid != uid || _myKeyPair == null) {
+      throw const E2eeUnavailableException(
+        'Encryption keys are not ready on this device. Try again.',
+      );
+    }
+  }
 
-    return EncryptedPayload(
-      content: _bytesToHex([...box.cipherText, ...box.mac.bytes]),
-      iv: _bytesToHex(box.nonce),
-      senderKey: _myPublicKeyHex!,
-      recipientKey: recipientKey,
-      version: currentVersion,
-    );
+  /// Opens group info (`chats/{id}.meta`). Returns the decoded JSON object,
+  /// or null if this device can't read it.
+  Future<Map<String, dynamic>?> openGroupInfo({
+    required Map<String, dynamic> meta,
+    required String chatId,
+    required String myUid,
+  }) async {
+    final cacheId = 'meta:$chatId:${meta['iv']}';
+    final cached = _plainCache[cacheId];
+    DecryptResult result;
+    if (cached != null) {
+      result = cached;
+    } else {
+      if (_myKeyPair == null) await initKeyPair(myUid);
+      result = await _openV3(
+        meta,
+        MessageCrypto.groupInfoContext(chatId),
+        myUid,
+      );
+      _remember(cacheId, result);
+    }
+    if (!result.isOk) return null;
+    try {
+      final decoded = jsonDecode(result.text!);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   // ── Decryption ────────────────────────────────────────────────────────────
 
   /// Decrypt a message map (message doc or `chats/{id}.lastMsg`).
   ///
+  /// [messageId] is needed for v3 (a `lastMsg` copy carries it as `id`).
   /// [peerUid] is only used for legacy v1 messages. [cacheId] (e.g. the
   /// message document path) avoids re-decrypting on every rebuild.
   Future<DecryptResult> decryptMessage({
     required Map<String, dynamic> data,
     required String chatId,
     required String myUid,
-    required String peerUid,
+    String? peerUid,
+    String? messageId,
     String? cacheId,
   }) async {
     final cached = cacheId == null ? null : _plainCache[cacheId];
@@ -421,17 +459,27 @@ class EncryptionService {
       return const DecryptResult.fail(DecryptError.failed);
     }
 
-    final cipherHex = data['content'] as String?;
-    final ivHex = data['iv'] as String?;
-    if (cipherHex == null || ivHex == null) {
+    final cipherHex = data['content'];
+    final ivHex = data['iv'];
+    if (cipherHex is! String || ivHex is! String) {
       return const DecryptResult.fail(DecryptError.failed);
     }
 
-    final version = (data['v'] as num?)?.toInt() ?? 1;
+    final rawVersion = data['v'];
+    final version = rawVersion is num ? rawVersion.toInt() : 1;
     DecryptResult result;
 
     try {
-      if (version >= 2) {
+      if (version == MessageCrypto.version) {
+        final id = messageId ?? data['id'];
+        result = id is String && id.isNotEmpty
+            ? await _openV3(
+                data,
+                MessageCrypto.messageContext(chatId, id),
+                myUid,
+              )
+            : const DecryptResult.fail(DecryptError.failed);
+      } else if (version == 2) {
         final senderId = data['senderId'] as String?;
         final senderKey = data['senderKey'] as String?;
         final recipientKey = data['recipientKey'] as String?;
@@ -451,7 +499,7 @@ class EncryptionService {
           final key = await _deriveKey(version, mine, peerKey);
           result = await _open(cipherHex, ivHex, key, _aad(chatId, senderId));
         }
-      } else {
+      } else if (version == 1 && peerUid != null) {
         final peerKey = await _legacyPeerKey(peerUid);
         if (peerKey == null) {
           result = const DecryptResult.fail(DecryptError.failed);
@@ -463,17 +511,48 @@ class EncryptionService {
           );
           result = await _open(cipherHex, ivHex, key, const []);
         }
+      } else {
+        result = const DecryptResult.fail(DecryptError.failed);
       }
     } catch (e) {
       logDebug('E2EE: decrypt error (${e.runtimeType})');
       result = const DecryptResult.fail(DecryptError.failed);
     }
 
-    if (cacheId != null) {
-      if (_plainCache.length > 2000) _plainCache.clear();
-      _plainCache[cacheId] = result;
-    }
+    if (cacheId != null) _remember(cacheId, result);
     return result;
+  }
+
+  Future<DecryptResult> _openV3(
+    Map<String, dynamic> data,
+    String context,
+    String myUid,
+  ) async {
+    if (_myKeyPair == null) {
+      return const DecryptResult.fail(DecryptError.failed);
+    }
+    final opened = await MessageCrypto.open(
+      data: data,
+      context: context,
+      myUid: myUid,
+      keyFor: (pub) => _keyFor(pub)?.pair,
+      wrapKeyCache: _keyCache,
+    );
+    switch (opened.status) {
+      case OpenStatus.ok:
+        return DecryptResult.ok(opened.text);
+      case OpenStatus.notForMe:
+        return const DecryptResult.fail(DecryptError.notForMe);
+      case OpenStatus.keyMissing:
+        return const DecryptResult.fail(DecryptError.keyChanged);
+      case OpenStatus.failed:
+        return const DecryptResult.fail(DecryptError.failed);
+    }
+  }
+
+  void _remember(String cacheId, DecryptResult result) {
+    if (_plainCache.length > 2000) _plainCache.clear();
+    _plainCache[cacheId] = result;
   }
 
   /// Synchronous lookup of an already-decrypted message (no flicker on
