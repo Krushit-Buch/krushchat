@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:krushchat/Services/chat_service.dart';
 import 'package:krushchat/Services/encryption_service.dart';
 import 'package:krushchat/Services/key_backup_service.dart';
 import 'package:krushchat/Services/notification_service.dart';
@@ -65,8 +66,10 @@ class AccountDeletionException implements Exception {
 ///     session id, onboarding flag, peer key pins, FCM token, Google sign-in
 ///     grant
 ///
-/// Kept: messages the OTHER person sent (their data) and the chat document
-/// with the participant id, so the other person keeps their side.
+/// Groups: the user leaves every group (admin handed to the next member).
+///
+/// Kept: messages the OTHER person sent (their data) and the direct chat
+/// document with the participant id, so the other person keeps their side.
 ///
 /// Runs on the client (Spark plan, no Cloud Functions). Firestore data is
 /// removed before the Auth account, because the rules need the user's token.
@@ -79,8 +82,9 @@ class AccountDeletionService {
   /// Email/password accounts must confirm with their password; Google-only
   /// accounts confirm by signing in with Google again.
   static bool get needsPassword =>
-      _auth.currentUser?.providerData
-          .any((p) => p.providerId == EmailAuthProvider.PROVIDER_ID) ??
+      _auth.currentUser?.providerData.any(
+        (p) => p.providerId == EmailAuthProvider.PROVIDER_ID,
+      ) ??
       false;
 
   /// Set right before the Auth account is deleted. If the app dies before
@@ -112,9 +116,10 @@ class AccountDeletionService {
       keyBackup = (await KeyBackupService.docRef(uid).get()).data();
 
       // Let queued offline sends land first so the sweep catches them.
-      await _db
-          .waitForPendingWrites()
-          .timeout(const Duration(seconds: 10), onTimeout: () {});
+      await _db.waitForPendingWrites().timeout(
+        const Duration(seconds: 10),
+        onTimeout: () {},
+      );
 
       // 2. Messages I sent + chat previews I wrote.
       dataTouched = true;
@@ -152,9 +157,10 @@ class AccountDeletionService {
       if (dataTouched) {
         await _restore(uid, publicBackup, privateBackup, keyBackup);
         throw AccountDeletionException(
-            code == 'network-request-failed' || code == 'unavailable'
-                ? DeletionError.network
-                : DeletionError.incomplete);
+          code == 'network-request-failed' || code == 'unavailable'
+              ? DeletionError.network
+              : DeletionError.incomplete,
+        );
       }
       throw AccountDeletionException(_mapError(code));
     }
@@ -219,10 +225,9 @@ class AccountDeletionService {
       }
       if (keyBackup != null) {
         // updatedAt must be server time (rules).
-        await KeyBackupService.docRef(uid).set({
-          ...keyBackup,
-          'updatedAt': FieldValue.serverTimestamp(),
-        });
+        await KeyBackupService.docRef(
+          uid,
+        ).set({...keyBackup, 'updatedAt': FieldValue.serverTimestamp()});
       }
       await NotificationService.saveToken();
     } catch (e) {
@@ -265,32 +270,85 @@ class AccountDeletionService {
         .get();
 
     for (final chat in chats.docs) {
-      // Paged so a long history never needs one huge read.
-      while (true) {
-        final mine = await chat.reference
-            .collection('messages')
-            .where('senderId', isEqualTo: uid)
-            .limit(400)
-            .get();
-        if (mine.docs.isEmpty) break;
-        final batch = _db.batch();
-        for (final doc in mine.docs) {
-          batch.delete(doc.reference);
+      try {
+        await _cleanChat(chat, uid);
+      } on FirebaseException catch (e) {
+        // Removed from a group during the sweep: no access any more. Its
+        // messages are reached by the collection-group pass below.
+        if (!ChatService.isGroupId(chat.id) || e.code != 'permission-denied') {
+          rethrow;
         }
-        await batch.commit();
-        if (mine.docs.length < 400) break;
       }
+    }
 
-      final data = chat.data();
-      final lastMsg = data['lastMsg'];
-      final update = <String, dynamic>{
-        if (lastMsg is Map && lastMsg['senderId'] == uid)
-          'lastMsg': FieldValue.delete(),
-        // Legacy previews have no sender; old builds could store plaintext.
-        for (final f in const ['lastMessage', 'lastMessageCipher', 'lastMessageIv'])
-          if (data.containsKey(f)) f: FieldValue.delete(),
-      };
-      if (update.isNotEmpty) await chat.reference.update(update);
+    // Messages in groups I already left or was removed from: not reachable
+    // through the chats above. Collection-group query, own messages only.
+    while (true) {
+      final rest = await _db
+          .collectionGroup('messages')
+          .where('senderId', isEqualTo: uid)
+          .limit(400)
+          .get();
+      if (rest.docs.isEmpty) break;
+      final batch = _db.batch();
+      for (final doc in rest.docs) {
+        batch.delete(doc.reference);
+      }
+      await batch.commit();
+      if (rest.docs.length < 400) break;
+    }
+  }
+
+  static Future<void> _cleanChat(
+    QueryDocumentSnapshot<Map<String, dynamic>> chat,
+    String uid,
+  ) async {
+    // Paged so a long history never needs one huge read.
+    while (true) {
+      final mine = await chat.reference
+          .collection('messages')
+          .where('senderId', isEqualTo: uid)
+          .limit(400)
+          .get();
+      if (mine.docs.isEmpty) break;
+      final batch = _db.batch();
+      for (final doc in mine.docs) {
+        batch.delete(doc.reference);
+      }
+      await batch.commit();
+      if (mine.docs.length < 400) break;
+    }
+
+    final data = chat.data();
+    final lastMsg = data['lastMsg'];
+    final update = <String, dynamic>{
+      if (lastMsg is Map && lastMsg['senderId'] == uid)
+        'lastMsg': FieldValue.delete(),
+      // Legacy previews have no sender; old builds could store plaintext.
+      for (final f in const [
+        'lastMessage',
+        'lastMessageCipher',
+        'lastMessageIv',
+      ])
+        if (data.containsKey(f)) f: FieldValue.delete(),
+    };
+    if (update.isNotEmpty) await chat.reference.update(update);
+
+    // Groups: leave, handing the admin role on. Separate write (the rules
+    // allow a leave to change only participants and admin), re-read in a
+    // transaction so a membership change during the sweep can't make it
+    // fail.
+    if (ChatService.isGroupId(chat.id)) {
+      await _db.runTransaction((tx) async {
+        final fresh = (await tx.get(chat.reference)).data();
+        final members = ChatService.membersOf(fresh);
+        if (!members.contains(uid)) return;
+        final rest = members.where((u) => u != uid).toList();
+        tx.update(chat.reference, {
+          'participants': rest,
+          if (fresh?['admin'] == uid && rest.isNotEmpty) 'admin': rest.first,
+        });
+      });
     }
   }
 

@@ -1,12 +1,22 @@
 # Project context (source of truth)
 
-Last updated: 2026-12-09.
+Last updated: 2026-12-11.
 
 ## What it is
 
-KrushChat: 1:1 E2EE chat app. Flutter + GetX + Firebase (Auth, Firestore, FCM). Version 0.1.0, pre-release. See `architecture.md`, `security.md`.
+KrushChat: E2EE chat app, 1:1 and groups (≤32). Flutter + GetX + Firebase (Auth, Firestore, FCM). Version 0.1.0, pre-release. See `architecture.md`, `security.md`.
 
 ## Current state
+
+- **v0.2 step 3, chat model v3 + groups**: built on branch `feature/chat-v3-groups` (from `main` fc12d7d). Uncommitted; the user commits. **Nothing deployed** (rules, functions, hosting).
+  - Crypto: `lib/Services/message_crypto.dart` (v3: per-message key + HMAC key commitment, per-member wraps). Unit tests 16/16. All new sends are v3 (direct too); v1/v2 still decrypt.
+  - Rules: group create/update/message paths in `firestore.rules` → CHATS. Collection-group rule for own-message deletion. Emulator 78/78 (`rules_groups.mjs`) + key backup regression 22/22. Validated.
+  - Services: `GroupService` (create/rename/add/remove/leave, transactions), `ChatService.sendGroupMessage`/`sendDirectMessage`, `UserService.fetchProfiles`, group previews, account deletion (app + web) leaves groups, `onNewMessage` fans out to all members, push tap opens groups.
+  - UI: `Screens/Groups/` (member picker, new group, group info), group mode in `chatScreen.dart`, group tiles + "New group" header action in `ChatListScreen.dart`.
+  - Privacy policy + deletion page text updated locally (effective 11 Dec 2026).
+  - `flutter analyze`: 0 errors/warnings (10 old infos). Tests: 52 pass (`group_logic_test.dart` new, 8).
+  - ECC security review: no critical/high; 2 medium + 4 low fixed (see `security.md` 2026-12-11). Open: sender key not pinned on open (deferred with safety numbers).
+  - Not done: on-device manual test (two accounts + a third for groups), deploy (rules + indexes + functions + hosting together).
 
 - Branch `fix/firebase-version-mismatch` (from `main`, uncommitted): Android build failed — `firebase_core` 4.15.2 moved `customAuthDomain` to `FlutterFirebasePlugin`, `firebase_auth` 6.5.7 still read the old field. Fixed by aligning FlutterFire versions (see decisions log). Debug APK builds, analyze clean (10 old infos), tests 27/27.
 - `feature/email-verification` (PR #2) and `feature/key-backup` (PR #3) are merged to `main`.
@@ -93,7 +103,7 @@ Security: see `security.md` review log (rules rewrite, private doc split, HKDF+A
 
 - Web deletion page **live** at `https://krushchat-47a67.web.app/delete-account` (deployed 2026-12-08). Support email: `krushchat.support@gmail.com`. Still to do: add the URL in Play Console; test a real sign-in + deletion with a throwaway account.
 - Release signing wired (`android/key.properties` → upload key). You still create the upload key and register SHA fingerprints in Firebase. See `release.md`.
-- v0.2, one branch per step: (1) email verification — built, not deployed; (2) key backup — built, not deployed, needs a manual device test (enable → reinstall → restore; skip → restore later; replace); (3) chat model v3 + groups (cap 32); (4) message features; (5) group expense tracker. See `prd.md`, `architecture.md`.
+- v0.2, one branch per step: (1) email verification — built, not deployed; (2) key backup — built, not deployed, needs a manual device test (enable → reinstall → restore; skip → restore later; replace); (3) chat model v3 + groups (cap 32) — built, not deployed, needs a manual multi-account test; (4) message features; (5) group expense tracker. See `prd.md`, `architecture.md`.
 - Before launch: App Check (Play Integrity) + `enforceAppCheck` on callables; transactional email provider instead of Gmail SMTP; turn on Email enumeration protection and set the app name / sender name on the password-reset email template (Firebase Console → Authentication).
 - Privacy policy **live** at `https://krushchat-47a67.web.app/privacy` (2026-12-08). Names Krushit Buch as developer; minimum age 16+. In-app link: Profile → About → Privacy Policy (`url_launcher`). Still needed: enter the URL in Play Console. Data safety form still to fill. See `play-store-checklist.md`.
 - Key backup follow-ups: FLAG_SECURE on the recovery-key screen, passphrase NFKC normalisation, stronger passphrase checks (zxcvbn) or native Argon2 with higher params. Safety-number verification.
@@ -103,6 +113,9 @@ Security: see `security.md` review log (rules rewrite, private doc split, HKDF+A
 - Old docs (`ARCHITECTURE_AND_FILE_STRUCTURE.md`, `FIREBASE_AND_DATABASE_SCHEMA.md`, etc.) are outdated; `architecture.md` wins.
 
 ## Known issues
+
+- Groups: an empty group (last member left) stays as an orphan doc; needs a cleanup function. Removed members keep the title as it was when they were removed. Group `unread` increments can't be verified by rules (a member could inflate counters). Group read receipts not built (step 4). New members can't see older messages (by design).
+- Old app builds (v2-only) can't read v3 messages. Ship the app before deploying the rules, or accept that old builds show "Encrypted message".
 
 - Legacy plaintext messages (`encrypted: false`) from old builds are still stored in Firestore until the owner runs `functions/scripts/purge_legacy_plaintext.js` against production (built + emulator-tested 2026-12-09; see `security.md`). Privacy policy says only ciphertext is stored, so run it before release. The app no longer displays such messages.
 - If FCM's first token fetch fails (offline), the SDK won't retry; the token is saved only when FCM issues one later or on next sign-in/app start. No in-app retry.
@@ -127,5 +140,14 @@ Security: see `security.md` review log (rules rewrite, private doc split, HKDF+A
 - 2026-12-08: v0.2 decisions: Blaze plan with $5 budget alert; email verification by 6-digit code (not link); key backup = user picks recovery key or passphrase; group cap 32; build order verification → key backup → chat v3 + groups → message features → expenses.
 - 2026-12-08: Verification email via Gmail SMTP (`krushchat.support@gmail.com`, app password in Secret Manager) until there is a domain; global cap 300/day. Unverified, profile-less password accounts deleted after 7 days of no use.
 - 2026-12-09: Legacy plaintext messages are deleted (not redacted); chat-doc plaintext previews removed. The app never renders `encrypted == false` content.
+- 2026-12-11: Groups (v0.2 step 3) decisions, defaults chosen without asking:
+  - Every message (direct too) uses v3: one random content key wrapped per member. v2 stays decrypt-only, and rules still accept v2 in direct chats for older builds.
+  - Group id `g-` + 20 alphanumerics; direct ids unchanged.
+  - One admin (the creator). Only the admin renames, adds or removes; anyone can leave. A leaving admin hands the role to the first remaining member.
+  - New members don't get history (no wrap). Messages without a wrap for me are hidden.
+  - Anyone who can find you can add you to a group (no invites/consent yet).
+  - TOFU in groups: sending, creating, renaming and adding are blocked while any member's key change is unacknowledged.
+  - The group push says "New group message" and never includes the name (it's encrypted).
+  - The chat list's "notifications coming soon" header button was replaced by "New group".
 - 2026-12-09: FlutterFire packages must move as one release set. Pubspec floors pinned to a matching set (core ^4.15.2, auth ^6.7.1, firestore ^6.10.2, messaging ^16.7.1). Majors (core 5 / auth 7) deferred to a dedicated upgrade branch.
 - 2026-12-08: Key backup = 32-char Crockford recovery key (160 bits, HKDF) by default, or passphrase (Argon2id 19 MiB/t=2, ≥12 chars). Server stores only the AES-GCM-sealed keyring. Device caches the wrapping key to re-seal automatically. Restore offered at sign-in before any new key is created; skip allowed (restore later merges keys).

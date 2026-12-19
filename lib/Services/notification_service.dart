@@ -180,20 +180,23 @@ class NotificationService {
     );
   }
 
-  /// Foreground banner. Only the sender id is carried in the tap payload.
+  /// Foreground banner. Only the sender id (and a group chat id) is carried
+  /// in the tap payload.
   static Future<void> _showLocalNotification(RemoteMessage message) async {
     final notification = message.notification;
     if (notification == null) return;
 
     final senderId = message.data['senderId'];
+    final chatId = message.data['chatId'];
+    final isGroup = chatId is String && _groupId.hasMatch(chatId);
     final payloadJson = senderId is String
-        ? jsonEncode({'senderId': senderId})
+        ? jsonEncode({'senderId': senderId, if (isGroup) 'chatId': chatId})
         : null;
 
     await _localNotif.show(
       notification.hashCode,
       notification.title,
-      'New message',
+      isGroup ? 'New group message' : 'New message',
       const NotificationDetails(
         android: AndroidNotificationDetails(
           _channelId,
@@ -225,10 +228,16 @@ class NotificationService {
     }
   }
 
-  /// Open the chat with the sender. The profile is loaded from Firestore;
-  /// nothing from the push payload except the sender id is trusted.
+  static final RegExp _groupId = RegExp(r'^g-[A-Za-z0-9]{20}$');
+
+  /// Open the group, or the chat with the sender. Profiles and membership are
+  /// loaded from Firestore; only ids from the push payload are used.
   static Future<void> _navigateToChat(Map<String, dynamic> data) async {
     final otherUserId = data['senderId'];
+    final chatId = data['chatId'];
+    final groupId = chatId is String && _groupId.hasMatch(chatId)
+        ? chatId
+        : null;
     final me = FirebaseAuth.instance.currentUser?.uid;
     if (otherUserId is! String || otherUserId.isEmpty || me == null) return;
     if (otherUserId == me) return;
@@ -247,6 +256,12 @@ class NotificationService {
       if (auth.firebaseUser.value?.uid != me || !auth.isOnboardingDone.value) {
         return;
       }
+    }
+
+    if (groupId != null) {
+      // The chat screen checks membership itself (rules deny non-members).
+      Get.to(() => ChatScreen.group(chatId: groupId), preventDuplicates: true);
+      return;
     }
 
     UserModel otherUser = UserModel(uid: otherUserId, username: 'Chat');

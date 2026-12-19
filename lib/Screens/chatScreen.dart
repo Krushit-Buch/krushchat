@@ -6,20 +6,37 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
+import 'package:krushchat/Screens/Groups/group_info_screen.dart';
 import 'package:krushchat/Services/chat_service.dart';
 import 'package:krushchat/Services/encryption_service.dart';
+import 'package:krushchat/Services/group_service.dart';
 import 'package:krushchat/Services/user_service.dart';
 import 'package:krushchat/controllers/auth_controller.dart';
 import 'package:krushchat/theme/app_colors.dart';
 import 'package:krushchat/utils/log.dart';
 import 'package:krushchat/widgets/avatar_image.dart';
+import 'package:krushchat/widgets/initials_avatar.dart';
 import 'package:krushchat/widgets/krush_loader.dart';
 import '../models/user_model.dart';
 
 class ChatScreen extends StatefulWidget {
-  final UserModel otherUser;
+  /// The other person (direct chats only).
+  final UserModel? otherUser;
 
-  const ChatScreen({super.key, required this.otherUser});
+  /// Group chat id (group chats only).
+  final String? groupId;
+
+  /// Title to show until the encrypted one is read.
+  final String? groupTitle;
+
+  const ChatScreen({super.key, required UserModel this.otherUser})
+    : groupId = null,
+      groupTitle = null;
+
+  const ChatScreen.group({super.key, required String chatId, String? title})
+    : otherUser = null,
+      groupId = chatId,
+      groupTitle = title;
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -42,16 +59,28 @@ class _ChatScreenState extends State<ChatScreen>
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _peerSub;
   String? _changedPeerKey;
 
+  // Group state.
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _groupSub;
+  List<String> _members = const [];
+  String? _groupTitle;
+  String? _metaIv;
+  bool _removed = false;
+  final Map<String, UserModel> _profiles = {};
+  final Set<String> _profilesRequested = {};
+  String _keysCheckedFor = '';
+  List<UserModel> _changedMembers = const [];
+
+  bool get _isGroup => widget.groupId != null;
+
   // Captured once: the screen may still rebuild for a frame after sign-out.
   late final String _currentUserUid = _auth.currentUser?.uid ?? '';
-  late final String _chatId = ChatService.chatIdFor(
-    _currentUserUid,
-    widget.otherUser.uid,
-  );
+  late final String _chatId =
+      widget.groupId ??
+      ChatService.chatIdFor(_currentUserUid, widget.otherUser!.uid);
 
   // Created once (not in build) so rebuilds don't resubscribe.
   late final Stream<DocumentSnapshot<Map<String, dynamic>>> _peerDocStream =
-      UserService.publicDoc(widget.otherUser.uid).snapshots();
+      UserService.publicDoc(widget.otherUser!.uid).snapshots();
   late final Stream<DocumentSnapshot<Map<String, dynamic>>> _chatDocStream =
       _chatService.chatRef(_chatId).snapshots();
   late final Stream<QuerySnapshot<Map<String, dynamic>>> _messagesStream =
@@ -65,26 +94,39 @@ class _ChatScreenState extends State<ChatScreen>
   @override
   void initState() {
     super.initState();
-    _peerSub = UserService.publicDoc(widget.otherUser.uid).snapshots().listen(
-      (snap) {
-        final key = snap.data()?['publicKey'] as String?;
-        final changed = EncryptionService.instance.hasPeerKeyChanged(
-          widget.otherUser.uid,
-          key,
-        );
-        final next = changed ? key : null;
-        if (mounted && next != _changedPeerKey) {
-          setState(() => _changedPeerKey = next);
-        }
-      },
-      onError: (Object e) =>
-          logDebug('Peer key listener error (${e.runtimeType})'),
-    );
-    // Reset my unread counter when the chat is opened.
-    _chatService.markMessagesAsRead(
-      chatId: _chatId,
-      otherUid: widget.otherUser.uid,
-    );
+    if (_isGroup) {
+      _groupTitle = widget.groupTitle;
+      _groupSub = _chatService
+          .chatRef(_chatId)
+          .snapshots()
+          .listen(
+            _onGroupDoc,
+            onError: (Object e) {
+              // Rules deny reads once I'm no longer a member.
+              logDebug('Group listener error (${e.runtimeType})');
+              if (mounted) setState(() => _removed = true);
+            },
+          );
+    } else {
+      final peer = widget.otherUser!;
+      _peerSub = UserService.publicDoc(peer.uid).snapshots().listen(
+        (snap) {
+          final key = snap.data()?['publicKey'] as String?;
+          final changed = EncryptionService.instance.hasPeerKeyChanged(
+            peer.uid,
+            key,
+          );
+          final next = changed ? key : null;
+          if (mounted && next != _changedPeerKey) {
+            setState(() => _changedPeerKey = next);
+          }
+        },
+        onError: (Object e) =>
+            logDebug('Peer key listener error (${e.runtimeType})'),
+      );
+      // Reset my unread counter when the chat is opened.
+      _chatService.markMessagesAsRead(chatId: _chatId, otherUid: peer.uid);
+    }
     _sendBtnCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 200),
@@ -101,9 +143,87 @@ class _ChatScreenState extends State<ChatScreen>
     });
   }
 
+  Future<void> _onGroupDoc(DocumentSnapshot<Map<String, dynamic>> snap) async {
+    final data = snap.data();
+    final members = ChatService.membersOf(data);
+    final removed = !snap.exists || !members.contains(_currentUserUid);
+    if (mounted) {
+      setState(() {
+        _members = members;
+        _removed = removed;
+      });
+    }
+    if (removed) return;
+
+    if (ChatService.unreadFor(data, _currentUserUid) > 0) {
+      _chatService.markMessagesAsRead(chatId: _chatId);
+    }
+
+    final meta = data?['meta'];
+    final iv = meta is Map ? meta['iv'] as String? : null;
+    if (iv != _metaIv) {
+      _metaIv = iv;
+      final title = await GroupService.titleOf(_chatId, data, _currentUserUid);
+      if (mounted && title != null) setState(() => _groupTitle = title);
+    }
+
+    final key = (List.of(members)..sort()).join(',');
+    if (key != _keysCheckedFor) {
+      _keysCheckedFor = key;
+      await _refreshMemberKeys();
+    }
+  }
+
+  /// Reloads member profiles (fresh keys) and the key-change banner.
+  Future<void> _refreshMemberKeys() async {
+    final others = _members.where((u) => u != _currentUserUid).toList();
+    try {
+      final profiles = await UserService.fetchProfiles(others);
+      if (!mounted) return;
+      setState(() {
+        _profiles.addAll(profiles);
+        _profilesRequested.addAll(others);
+        _changedMembers = [
+          for (final u in profiles.values)
+            if (EncryptionService.instance.hasPeerKeyChanged(
+              u.uid,
+              u.publicKey,
+            ))
+              u,
+        ];
+      });
+    } catch (e) {
+      logDebug('Member profile load error (${e.runtimeType})');
+    }
+  }
+
+  /// Names for senders who aren't (or are no longer) known here.
+  void _loadSenders(Iterable<String> uids) {
+    final missing = uids
+        .where((u) => u != _currentUserUid && _profilesRequested.add(u))
+        .toList();
+    if (missing.isEmpty) return;
+    UserService.fetchProfiles(missing, allowCache: true)
+        .then((profiles) {
+          if (mounted) setState(() => _profiles.addAll(profiles));
+        })
+        .catchError((Object e) {
+          logDebug('Sender profile load error (${e.runtimeType})');
+        });
+  }
+
+  void _openGroupInfo() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    Get.to(
+      () => GroupInfoScreen(chatId: _chatId),
+      transition: Transition.rightToLeft,
+    );
+  }
+
   @override
   void dispose() {
     _peerSub?.cancel();
+    _groupSub?.cancel();
     _messageController.dispose();
     _scrollController.dispose();
     _focusNode.dispose();
@@ -128,21 +248,37 @@ class _ChatScreenState extends State<ChatScreen>
           top: false,
           child: Column(
             children: [
-              _buildAppBar(colors),
-              if (_changedPeerKey != null)
+              _isGroup ? _buildGroupAppBar(colors) : _buildAppBar(colors),
+              if (!_isGroup && _changedPeerKey != null)
                 _KeyChangedBanner(
                   colors: colors,
-                  name: widget.otherUser.username,
+                  names: [widget.otherUser!.username],
                   onAcknowledge: () {
                     EncryptionService.instance.acceptPeerKey(
-                      widget.otherUser.uid,
+                      widget.otherUser!.uid,
                       _changedPeerKey!,
                     );
                     setState(() => _changedPeerKey = null);
                   },
                 ),
+              if (_isGroup && !_removed && _changedMembers.isNotEmpty)
+                _KeyChangedBanner(
+                  colors: colors,
+                  names: [for (final u in _changedMembers) u.username],
+                  onAcknowledge: () {
+                    for (final u in _changedMembers) {
+                      final key = u.publicKey;
+                      if (key != null) {
+                        EncryptionService.instance.acceptPeerKey(u.uid, key);
+                      }
+                    }
+                    setState(() => _changedMembers = const []);
+                  },
+                ),
               Expanded(child: _buildMessageList(colors)),
-              _buildInputDock(colors),
+              _isGroup && _removed
+                  ? _buildRemovedNotice(colors)
+                  : _buildInputDock(colors),
             ],
           ),
         ),
@@ -175,7 +311,7 @@ class _ChatScreenState extends State<ChatScreen>
           stream: _peerDocStream,
           builder: (context, snapshot) {
             final data = snapshot.data?.data();
-            final username = data?['username'] ?? widget.otherUser.username;
+            final username = data?['username'] ?? widget.otherUser!.username;
             final photoUrl = data?['photoUrl'] as String?;
 
             return Row(
@@ -223,6 +359,121 @@ class _ChatScreenState extends State<ChatScreen>
     );
   }
 
+  Widget _buildGroupAppBar(AppColors colors) {
+    final title = _groupTitle ?? GroupService.fallbackTitle;
+    final subtitle = _removed
+        ? 'You\'re not in this group'
+        : _members.isEmpty
+        ? 'Tap for group info'
+        : '${_members.length} members · tap for info';
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 10.h),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [colors.brandTeal, colors.brandTeal.withAlpha(210)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: colors.brandTeal.withAlpha(60),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: SafeArea(
+        bottom: false,
+        child: Row(
+          children: [
+            IconButton(
+              tooltip: 'Back',
+              icon: const Icon(
+                Icons.arrow_back_ios_new_rounded,
+                color: Colors.white,
+                size: 20,
+              ),
+              onPressed: () => Get.back(),
+            ),
+            Expanded(
+              child: Semantics(
+                button: true,
+                label: '$title, group info',
+                excludeSemantics: true,
+                child: InkWell(
+                  onTap: _removed ? null : _openGroupInfo,
+                  borderRadius: BorderRadius.circular(12.r),
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(vertical: 4.h),
+                    child: Row(
+                      children: [
+                        GroupAvatar(radius: 20.r, onBrand: true),
+                        SizedBox(width: 10.w),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                title,
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 16.sp,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              Text(
+                                subtitle,
+                                style: TextStyle(
+                                  color: Colors.white.withAlpha(215),
+                                  fontSize: 12.sp,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            SizedBox(width: 8.w),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRemovedNotice(AppColors colors) {
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        width: double.infinity,
+        padding: EdgeInsets.fromLTRB(20.w, 16.h, 20.w, 16.h),
+        color: colors.surface,
+        child: Row(
+          children: [
+            Icon(Icons.group_off_rounded, color: colors.textSecondary),
+            SizedBox(width: 12.w),
+            Expanded(
+              child: Text(
+                'You\'re no longer in this group, so you can\'t send messages.',
+                style: TextStyle(
+                  fontSize: 13.sp,
+                  height: 1.4,
+                  color: colors.textSecondary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   // ── Message list ─────────────────────────────────────────────────────────────
   Widget _buildMessageList(AppColors colors) {
     // Outer stream: chat doc, for my "clear chat" timestamp.
@@ -247,11 +498,23 @@ class _ChatScreenState extends State<ChatScreen>
           return const Center(child: KrushSpinner());
         }
 
+        if (snapshot.hasError && !snapshot.hasData) {
+          logDebug('Messages stream error (${snapshot.error.runtimeType})');
+          return _buildLoadError(colors);
+        }
+
         // "Clear chat" is per user: hide messages at or before my clearedAt.
         // Pending local writes have a null timestamp and are always shown.
+        // v3 messages with no key for me were sent before I joined: hidden.
         final docs = (snapshot.data?.docs ?? const []).where((d) {
+          final m = d.data();
+          final wraps = m['wraps'];
+          if (m['v'] == 3 &&
+              (wraps is! Map || !wraps.containsKey(_currentUserUid))) {
+            return false;
+          }
           if (clearedAt == null) return true;
-          final ts = d.data()['timestamp'] as Timestamp?;
+          final ts = m['timestamp'] as Timestamp?;
           return ts == null || ts.compareTo(clearedAt) > 0;
         }).toList();
 
@@ -259,19 +522,25 @@ class _ChatScreenState extends State<ChatScreen>
           return _buildEmptyConversation(colors);
         }
 
-        // Only hit Firestore when there is something to mark as read.
-        final hasUnreadIncoming = docs.any((d) {
-          final m = d.data();
-          return m['senderId'] != _currentUserUid &&
-              (m['status'] as Map?)?['read'] != true;
-        });
-        if (hasUnreadIncoming) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            _chatService.markMessagesAsRead(
-              chatId: _chatId,
-              otherUid: widget.otherUser.uid,
-            );
+        if (_isGroup) {
+          _loadSenders(
+            docs.map((d) => d.data()['senderId']).whereType<String>(),
+          );
+        } else {
+          // Only hit Firestore when there is something to mark as read.
+          final hasUnreadIncoming = docs.any((d) {
+            final m = d.data();
+            return m['senderId'] != _currentUserUid &&
+                (m['status'] as Map?)?['read'] != true;
           });
+          if (hasUnreadIncoming) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              _chatService.markMessagesAsRead(
+                chatId: _chatId,
+                otherUid: widget.otherUser!.uid,
+              );
+            });
+          }
         }
 
         return ListView.builder(
@@ -300,6 +569,23 @@ class _ChatScreenState extends State<ChatScreen>
             }
 
             final bool isOldestMessage = index == docs.length - 1;
+            final senderId = data['senderId'] as String?;
+            // Groups: name above the first of a run from the same sender.
+            final showSender =
+                _isGroup &&
+                !isMe &&
+                (showDate ||
+                    isOldestMessage ||
+                    docs[index + 1].data()['senderId'] != senderId);
+            final sender = _isGroup
+                ? (_profiles[senderId] ??
+                      UserModel(
+                        uid: senderId ?? '',
+                        username: _profilesRequested.contains(senderId)
+                            ? 'Former member'
+                            : '…',
+                      ))
+                : widget.otherUser!;
 
             return Column(
               children: [
@@ -313,8 +599,11 @@ class _ChatScreenState extends State<ChatScreen>
                   data: data,
                   isMe: isMe,
                   colors: colors,
-                  otherUser: widget.otherUser,
+                  sender: sender,
+                  isGroup: _isGroup,
+                  showSenderName: showSender,
                   chatId: _chatId,
+                  messageId: docs[index].id,
                   cacheId: docs[index].reference.path,
                 ),
               ],
@@ -322,6 +611,37 @@ class _ChatScreenState extends State<ChatScreen>
           },
         );
       },
+    );
+  }
+
+  Widget _buildLoadError(AppColors colors) {
+    return Center(
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: 40.w),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              _isGroup ? Icons.group_off_rounded : Icons.cloud_off_rounded,
+              size: 40.r,
+              color: colors.brandTeal,
+            ),
+            SizedBox(height: 12.h),
+            Text(
+              _isGroup
+                  ? 'You can\'t see this group\'s messages because you\'re '
+                        'no longer in it.'
+                  : 'Couldn\'t load messages. Check your connection.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13.sp,
+                height: 1.5,
+                color: colors.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -492,10 +812,14 @@ class _ChatScreenState extends State<ChatScreen>
     _isSending = true;
 
     try {
-      await _chatService.sendMessage(
-        receiverId: widget.otherUser.uid,
-        content: text,
-      );
+      if (_isGroup) {
+        await _chatService.sendGroupMessage(chatId: _chatId, content: text);
+      } else {
+        await _chatService.sendDirectMessage(
+          receiverId: widget.otherUser!.uid,
+          content: text,
+        );
+      }
       // A successful retry: drop the restored copy so it isn't sent twice.
       if (isRetry && _messageController.text.trim() == text) {
         _messageController.clear();
@@ -522,6 +846,8 @@ class _ChatScreenState extends State<ChatScreen>
       final reason = e is ChatSendException
           ? e.message
           : 'Check your connection and try again.';
+      // A member's key may have changed since the banner was last checked.
+      if (_isGroup) _refreshMemberKeys();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Message not sent. $reason'),
@@ -545,8 +871,13 @@ class _MessageBubble extends StatefulWidget {
   final Map<String, dynamic> data;
   final bool isMe;
   final AppColors colors;
-  final UserModel otherUser;
+
+  /// Who sent it (the other person in a direct chat).
+  final UserModel sender;
+  final bool isGroup;
+  final bool showSenderName;
   final String chatId;
+  final String messageId;
   final String cacheId;
 
   const _MessageBubble({
@@ -554,8 +885,11 @@ class _MessageBubble extends StatefulWidget {
     required this.data,
     required this.isMe,
     required this.colors,
-    required this.otherUser,
+    required this.sender,
+    required this.isGroup,
+    required this.showSenderName,
     required this.chatId,
+    required this.messageId,
     required this.cacheId,
   });
 
@@ -581,7 +915,8 @@ class _MessageBubbleState extends State<_MessageBubble> {
       data: widget.data,
       chatId: widget.chatId,
       myUid: myUid,
-      peerUid: widget.otherUser.uid,
+      peerUid: widget.isGroup ? null : widget.sender.uid,
+      messageId: widget.messageId,
       cacheId: widget.cacheId,
     );
   }
@@ -591,7 +926,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
     final data = widget.data;
     final isMe = widget.isMe;
     final colors = widget.colors;
-    final otherUser = widget.otherUser;
+    final sender = widget.sender;
     final ts = (data['timestamp'] as Timestamp?) ?? Timestamp.now();
     final timeStr = _formatTime(ts);
     final bool isEncrypted = data['encrypted'] == true;
@@ -606,11 +941,15 @@ class _MessageBubbleState extends State<_MessageBubble> {
         children: [
           // Other user avatar (small)
           if (!isMe) ...[
-            _ChatAvatar(
-              photoUrl: otherUser.photoUrl,
-              name: otherUser.username,
-              radius: 14.r,
-            ),
+            // Groups: avatar only on the first of a run, space otherwise.
+            if (!widget.isGroup || widget.showSenderName)
+              _ChatAvatar(
+                photoUrl: sender.photoUrl,
+                name: sender.username,
+                radius: 14.r,
+              )
+            else
+              SizedBox(width: 28.r),
             SizedBox(width: 6.w),
           ],
 
@@ -652,6 +991,17 @@ class _MessageBubbleState extends State<_MessageBubble> {
                     ? CrossAxisAlignment.end
                     : CrossAxisAlignment.start,
                 children: [
+                  if (widget.showSenderName) ...[
+                    Text(
+                      sender.username,
+                      style: TextStyle(
+                        color: InitialsAvatar.colorFor(sender.username),
+                        fontSize: 12.sp,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    SizedBox(height: 2.h),
+                  ],
                   // Message content
                   FutureBuilder<DecryptResult>(
                     future: _decrypted,
@@ -735,7 +1085,8 @@ class _MessageBubbleState extends State<_MessageBubble> {
                           fontSize: 10.sp,
                         ),
                       ),
-                      if (isMe) ...[
+                      // Read receipts are direct-chat only (for now).
+                      if (isMe && !widget.isGroup) ...[
                         SizedBox(width: 4.w),
                         Icon(
                           _statusIcon(data['status']),
@@ -902,12 +1253,12 @@ class _SelfAvatar extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 class _KeyChangedBanner extends StatelessWidget {
   final AppColors colors;
-  final String name;
+  final List<String> names;
   final VoidCallback onAcknowledge;
 
   const _KeyChangedBanner({
     required this.colors,
-    required this.name,
+    required this.names,
     required this.onAcknowledge,
   });
 
@@ -931,10 +1282,15 @@ class _KeyChangedBanner extends StatelessWidget {
             SizedBox(width: 10.w),
             Expanded(
               child: Text(
-                '$name\'s security key changed. This happens when they '
-                'reinstall KrushChat or sign in on a new phone. If you '
-                'didn\'t expect this, confirm with them before sharing '
-                'anything sensitive.',
+                names.length == 1
+                    ? '${names.first}\'s security key changed. This happens '
+                          'when they reinstall KrushChat or sign in on a new '
+                          'phone. If you didn\'t expect this, confirm with them '
+                          'before sharing anything sensitive.'
+                    : 'Security keys changed for ${names.join(', ')}. This '
+                          'happens when someone reinstalls KrushChat or signs '
+                          'in on a new phone. Sending is paused until you tap '
+                          'OK.',
                 style: TextStyle(
                   fontSize: 12.sp,
                   height: 1.4,

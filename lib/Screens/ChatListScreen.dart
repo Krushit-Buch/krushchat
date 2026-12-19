@@ -6,13 +6,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
+import 'package:krushchat/Screens/Groups/member_picker_screen.dart';
+import 'package:krushchat/Screens/Groups/new_group_screen.dart';
 import 'package:krushchat/Screens/Profile/profile_screen.dart';
 import 'package:krushchat/Screens/chatScreen.dart';
 import 'package:krushchat/Services/chat_service.dart';
+import 'package:krushchat/Services/group_service.dart';
 import 'package:krushchat/Services/user_service.dart';
 import 'package:krushchat/theme/app_colors.dart';
 import 'package:krushchat/utils/log.dart';
 import 'package:krushchat/widgets/avatar_image.dart';
+import 'package:krushchat/widgets/initials_avatar.dart';
 import 'package:krushchat/widgets/krush_loader.dart';
 import '../models/user_model.dart';
 
@@ -185,22 +189,13 @@ class _ChatListScreenState extends State<ChatListScreen>
                 ),
 
                 _HeaderAction(
+                  tooltip: 'New group',
                   icon: const Icon(
-                    Icons.notifications_outlined,
+                    Icons.group_add_rounded,
                     color: Colors.white,
                     size: 22,
                   ),
-                  onTap: () {
-                    Get.snackbar(
-                      'Coming Soon',
-                      'Notifications will be available in Phase 5!',
-                      snackPosition: SnackPosition.BOTTOM,
-                      backgroundColor: colors.surface,
-                      colorText: colors.textPrimary,
-                      margin: EdgeInsets.all(16.r),
-                      borderRadius: 12.r,
-                    );
-                  },
+                  onTap: _openNewGroup,
                 ),
               ],
             );
@@ -279,9 +274,12 @@ class _ChatListScreenState extends State<ChatListScreen>
   Widget _buildSearchResults(AppColors colors) {
     // Existing chats: local, instant, matched anywhere in the name.
     final chatMatches = _latestChats
-        .where((c) => c.otherUser.username.toLowerCase().contains(_searchQuery))
+        .where((c) => c.title.toLowerCase().contains(_searchQuery))
         .toList();
-    final chatUids = chatMatches.map((c) => c.otherUser.uid).toSet();
+    final chatUids = {
+      for (final c in chatMatches)
+        if (c.otherUser != null) c.otherUser!.uid,
+    };
 
     return FutureBuilder<List<UserModel>>(
       key: ValueKey('search:$_searchQuery'),
@@ -330,10 +328,12 @@ class _ChatListScreenState extends State<ChatListScreen>
               _SearchSectionLabel(text: 'Chats', colors: colors),
               for (final chat in chatMatches) ...[
                 _SearchUserCard(
-                  user: chat.otherUser,
+                  name: chat.title,
+                  photoUrl: chat.photoUrl,
+                  isGroup: chat.isGroup,
                   colors: colors,
                   actionLabel: 'Open',
-                  onTap: () => _startChat(chat.otherUser),
+                  onTap: () => _openChat(chat),
                 ),
                 SizedBox(height: 8.h),
               ],
@@ -360,7 +360,8 @@ class _ChatListScreenState extends State<ChatListScreen>
               else
                 for (final user in people) ...[
                   _SearchUserCard(
-                    user: user,
+                    name: user.username,
+                    photoUrl: user.photoUrl,
                     colors: colors,
                     actionLabel: 'Message',
                     onTap: () => _startChat(user),
@@ -395,7 +396,9 @@ class _ChatListScreenState extends State<ChatListScreen>
             colors: colors,
             icon: Icons.chat_bubble_outline_rounded,
             title: 'No chats yet',
-            subtitle: 'Search for someone above and start a conversation!',
+            subtitle:
+                'Search for someone above to start a chat, or tap the group '
+                'icon to create a group.',
           );
         }
         return ListView.builder(
@@ -406,10 +409,10 @@ class _ChatListScreenState extends State<ChatListScreen>
             final chat = chats[index];
             return _ChatTile(
               chat: chat,
-              username: chat.otherUser.username,
-              photoUrl: chat.otherUser.photoUrl,
+              username: chat.title,
+              photoUrl: chat.photoUrl,
               colors: colors,
-              onTap: () => _startChat(chat.otherUser),
+              onTap: () => _openChat(chat),
               onClear: () => _clearChat(chat.chatId),
               onDelete: () async {
                 final confirmed =
@@ -497,7 +500,9 @@ class _ChatListScreenState extends State<ChatListScreen>
           ),
         ),
         content: Text(
-          'This removes the chat with ${chat.otherUser.username} from your list and hides its messages on your side. ${chat.otherUser.username} keeps their copy. It comes back if they message you again.',
+          chat.isGroup
+              ? 'This removes ${chat.title} from your list and hides its messages on your side. You stay in the group, and it comes back when someone sends a message. To stop getting messages, leave the group in Group info.'
+              : 'This removes the chat with ${chat.title} from your list and hides its messages on your side. ${chat.title} keeps their copy. It comes back if they message you again.',
           style: TextStyle(color: colors.textSecondary),
         ),
         actions: [
@@ -552,6 +557,44 @@ class _ChatListScreenState extends State<ChatListScreen>
     );
   }
 
+  void _openChat(ChatPreview chat) {
+    if (!chat.isGroup) {
+      _startChat(chat.otherUser!);
+      return;
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
+    Get.to(
+      () => ChatScreen.group(chatId: chat.chatId, title: chat.title),
+      transition: Transition.rightToLeft,
+      duration: const Duration(milliseconds: 300),
+    );
+  }
+
+  void _openNewGroup() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    // Recent direct contacts as suggestions (deleted accounts left out).
+    final suggestions = [
+      for (final c in _latestChats)
+        if (!c.isGroup && !c.peerDeleted && c.otherUser != null) c.otherUser!,
+    ];
+    Get.to(
+      () => MemberPickerScreen(
+        title: 'New group',
+        actionLabel: 'Next',
+        maxSelected: GroupService.maxMembers - 1,
+        suggestions: suggestions,
+        onDone: (members) async {
+          await Get.to(
+            () => NewGroupScreen(members: members),
+            transition: Transition.rightToLeft,
+          );
+        },
+      ),
+      transition: Transition.rightToLeft,
+      duration: const Duration(milliseconds: 300),
+    );
+  }
+
   void _startChat(UserModel otherUser) {
     // Otherwise the search field regains focus (and the keyboard) on return.
     FocusManager.instance.primaryFocus?.unfocus();
@@ -578,19 +621,33 @@ class _ChatListScreenState extends State<ChatListScreen>
 // ─────────────────────────────────────────────────────────────────────────────
 class _HeaderAction extends StatelessWidget {
   final Widget icon;
+  final String tooltip;
   final VoidCallback onTap;
 
-  const _HeaderAction({required this.icon, required this.onTap});
+  const _HeaderAction({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.white.withAlpha(20),
-      borderRadius: BorderRadius.circular(12.r),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12.r),
-        child: Padding(padding: EdgeInsets.all(8.r), child: icon),
+    return Tooltip(
+      message: tooltip,
+      child: Semantics(
+        button: true,
+        label: tooltip,
+        excludeSemantics: true,
+        child: Material(
+          color: Colors.white.withAlpha(20),
+          borderRadius: BorderRadius.circular(12.r),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(12.r),
+            // 48dp touch target.
+            child: SizedBox(width: 48, height: 48, child: Center(child: icon)),
+          ),
+        ),
       ),
     );
   }
@@ -626,16 +683,20 @@ class _SearchSectionLabel extends StatelessWidget {
 }
 
 class _SearchUserCard extends StatelessWidget {
-  final UserModel user;
+  final String name;
+  final String? photoUrl;
+  final bool isGroup;
   final AppColors colors;
   final String actionLabel;
   final VoidCallback onTap;
 
   const _SearchUserCard({
-    required this.user,
+    required this.name,
+    required this.photoUrl,
     required this.colors,
     required this.actionLabel,
     required this.onTap,
+    this.isGroup = false,
   });
 
   @override
@@ -651,24 +712,27 @@ class _SearchUserCard extends StatelessWidget {
           padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h),
           child: Row(
             children: [
-              _Avatar(
-                photoUrl: user.photoUrl,
-                name: user.username,
-                colors: colors,
-                radius: 16.r,
-              ),
+              isGroup
+                  ? GroupAvatar(radius: 16.r)
+                  : _Avatar(
+                      photoUrl: photoUrl,
+                      name: name,
+                      colors: colors,
+                      radius: 16.r,
+                    ),
               SizedBox(width: 12.w),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      user.username,
+                      name,
                       style: TextStyle(
                         fontSize: 15.sp,
                         fontWeight: FontWeight.w600,
                         color: colors.textPrimary,
                       ),
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),
@@ -762,12 +826,14 @@ class _ChatTile extends StatelessWidget {
               Stack(
                 clipBehavior: Clip.none,
                 children: [
-                  _Avatar(
-                    photoUrl: photoUrl,
-                    name: username,
-                    colors: colors,
-                    radius: 22.r,
-                  ),
+                  chat.isGroup
+                      ? GroupAvatar(radius: 22.r)
+                      : _Avatar(
+                          photoUrl: photoUrl,
+                          name: username,
+                          colors: colors,
+                          radius: 22.r,
+                        ),
                   if (chat.unreadCount > 0)
                     Positioned(
                       right: -4,

@@ -59,18 +59,26 @@
 
 ## Message send
 1. Validate (non-empty, ≤4000 chars).
-2. Read the recipient's `publicKey`. If it changed since first seen and isn't acknowledged → blocked ("review the warning").
-3. Encrypt (v2) → one batch: chat doc merge (participants, `lastTimestamp`, `lastMsg`, peer `unread` +1) + message create.
-4. On failure: the text is restored to the input, and the snackbar offers Retry (resends the same text).
+2. Direct: read the recipient's `publicKey`. Group: read the chat doc from the server (am I still a member?) and every member's profile. Any key changed since first seen and not acknowledged → blocked ("Security key changed for …, review the warning").
+3. Encrypt (v3: one content key, wrapped for each member + me). Direct → one batch: chat doc merge (participants, `lastTimestamp`, `lastMsg`, peer `unread` +1) + message create. Group → message create + chat `update` (`lastMsg`, `lastTimestamp`, each member's `unread` +1).
+4. On failure: the text is restored to the input, and the snackbar offers Retry (resends the same text). Group failures also refresh the members' keys, so a new key-change banner appears.
+
+## Groups
+- New group: chat list header "New group" (group-add icon) → pick people (recent chats + search; people without a key can't be picked) → name (≤50 chars, encrypted) → Create → opens the group. Creator is admin.
+- Group info: tap the group app bar. Shows name, "N of 32 members", members (admin first). Admin: rename (pencil), Add people (picker, existing members shown as "Already in this group"), remove (person-remove icon + confirm). Everyone: Leave group (confirm; an admin's dialog names the next admin).
+- Removed or left: the chat screen swaps the input for "You're no longer in this group"; messages can't be loaded (rules deny). The group drops out of the chat list.
+- Joining later: messages from before you joined are hidden (no key was wrapped for you).
+- Key changes: one banner lists every member whose key changed; OK acknowledges all of them. Sending is blocked until then.
 
 ## Message receive / read
 - Chat screen streams the chat doc (`clearedAt`) and the last 100 messages; decrypts per message (cached).
-- When unread incoming messages exist → mark read (batched) and reset `unread.{me}` via `update()`.
+- Direct: when unread incoming messages exist → mark read (batched) and reset `unread.{me}` via `update()`.
+- Group: when `unread.{me}` > 0 → reset it. No per-message read receipts yet (step 4). Bubbles show the sender's name above the first of a run; senders who left show "Former member" if their profile is gone.
 
 ## Clear / delete chat
 - Clear: `clearedAt.{me}` = server time. Older messages are hidden for me only.
 - Delete: clear + `deletedAt.{me}`. The chat is hidden from my list until a newer message arrives.
 
 ## Notifications
-- Cloud Function (not deployed, needs Blaze) on message create → FCM to the recipient: title = sender name, body = "New message", data = {senderId, chatId}.
-- Tap → wait for auth setup → load the sender profile from Firestore → open the chat.
+- Cloud Function (not deployed, needs Blaze) on message create → FCM to every member except the sender: title = sender name, body = "New message" (direct) or "New group message" (group, title is encrypted so never shown), data = {senderId, chatId}.
+- Tap → wait for auth setup → group id (`g-…`) opens the group (membership checked by rules); otherwise load the sender profile and open the direct chat.

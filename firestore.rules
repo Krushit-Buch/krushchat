@@ -135,18 +135,69 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // CHATS: /chats/{uidA_uidB}   (uids sorted, joined with '_')
+    // CHATS
+    //   Direct: /chats/{uidA_uidB}  (uids sorted, joined with '_')
+    //   Group:  /chats/g-{20 chars} type 'group', members in `participants`,
+    //           one admin, title encrypted in `meta` (lib/Services/group_service.dart)
     // =========================================================================
     match /chats/{chatId} {
+
+      function isGroupId() {
+        return chatId.matches('^g-[A-Za-z0-9]{20}$');
+      }
 
       function pair() {
         return chatId.split('_');
       }
 
-      // Exact membership from the chat id (no substring matching). Works for
-      // documents that do not exist yet.
+      // Direct chat: exact membership from the chat id (no substring
+      // matching). Works for documents that do not exist yet.
       function isMember() {
-        return signedIn() && pair().size() == 2 && request.auth.uid in pair();
+        return signedIn() && !isGroupId() && pair().size() == 2
+          && request.auth.uid in pair();
+      }
+
+      // Group chat: membership from the stored document.
+      function isGroupMember(data) {
+        return signedIn() && isGroupId() && request.auth.uid in data.participants;
+      }
+
+      // v3 encrypted payload (lib/Services/message_crypto.dart). Wrapped keys
+      // may only be addressed to `members`, and the sender always wraps one
+      // for themself. Entry shapes can't be checked here (no loops); clients
+      // validate them when opening.
+      function validEnc(e, members, maxHex) {
+        return e.v == 3
+          && e.senderId == request.auth.uid
+          && e.content is string && e.content.size() >= 96
+          && e.content.size() <= maxHex
+          && e.content.matches('^[0-9a-f]+$')
+          && e.iv is string && e.iv.matches('^[0-9a-f]{24}$')
+          && isHex64(e.senderKey)
+          && e.wraps is map && e.wraps.size() >= 1 && e.wraps.size() <= 32
+          && e.wraps.keys().hasOnly(members)
+          && request.auth.uid in e.wraps;
+      }
+
+      function validLastMsgV2(m) {
+        return m.keys().hasOnly(['content', 'iv', 'senderKey', 'recipientKey', 'v', 'senderId'])
+          && m.senderId == request.auth.uid
+          && m.v == 2
+          && m.content is string
+          && m.content.size() >= 34 && m.content.size() <= 40000
+          && m.content.matches('^[0-9a-f]+$')
+          && m.iv is string && m.iv.matches('^[0-9a-f]{24}$')
+          && isHex64(m.senderKey) && isHex64(m.recipientKey);
+      }
+
+      // Copy of the newest message, so the chat list can show a preview. Must
+      // name a message by the same sender that exists once this write is done.
+      function validLastMsgV3(m, members) {
+        return m.keys().hasOnly(['v', 'senderId', 'senderKey', 'iv', 'content', 'wraps', 'id'])
+          && validEnc(m, members, 40000)
+          && m.id is string && m.id.matches('^[A-Za-z0-9]{1,40}$')
+          && getAfter(/databases/$(database)/documents/chats/$(chatId)/messages/$(m.id))
+               .data.senderId == request.auth.uid;
       }
 
       function validParticipants(d) {
@@ -172,18 +223,13 @@ service cloud.firestore {
           && keptOrRemoved('lastMessageIv') && keptOrRemoved('lastReadUpdate');
       }
 
-      // Same shape/format as a message (see validMessage).
+      // Direct chat preview: v2, or v3 wrapped for both people.
       function validLastMsg(d) {
         return !('lastMsg' in d) || (
           d.lastMsg is map
-          && d.lastMsg.keys().hasOnly(['content', 'iv', 'senderKey', 'recipientKey', 'v', 'senderId'])
-          && d.lastMsg.senderId == request.auth.uid
-          && d.lastMsg.v == 2
-          && d.lastMsg.content is string
-          && d.lastMsg.content.size() >= 34 && d.lastMsg.content.size() <= 40000
-          && d.lastMsg.content.matches('^[0-9a-f]+$')
-          && d.lastMsg.iv is string && d.lastMsg.iv.matches('^[0-9a-f]{24}$')
-          && isHex64(d.lastMsg.senderKey) && isHex64(d.lastMsg.recipientKey));
+          && (validLastMsgV2(d.lastMsg)
+              || (validLastMsgV3(d.lastMsg, pair())
+                  && d.lastMsg.wraps.keys().hasAll(pair()))));
       }
 
       // Keys of a per-user map that this write changes.
@@ -253,25 +299,127 @@ service cloud.firestore {
               || d.lastTimestamp == request.time);
       }
 
-      allow get: if isMember();
+      // ── Groups ────────────────────────────────────────────────────────────
+
+      function validMemberList(p, minSize) {
+        return p is list && p.size() >= minSize && p.size() <= 32
+          && p.toSet().size() == p.size();
+      }
+
+      // Group info (title), encrypted for exactly the current members.
+      function validMeta(m, members) {
+        return m is map
+          && m.keys().hasOnly(['v', 'senderId', 'senderKey', 'iv', 'content', 'wraps'])
+          && validEnc(m, members, 2048)
+          && m.wraps.keys().hasAll(members);
+      }
+
+      function validNewGroup() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['type', 'participants', 'admin', 'meta',
+                                 'createdAt', 'lastTimestamp', 'unread'])
+          && d.type == 'group'
+          && validMemberList(d.participants, 2)
+          && d.admin == request.auth.uid
+          && request.auth.uid in d.participants
+          && d.createdAt == request.time
+          && d.lastTimestamp == request.time
+          && validMeta(d.meta, d.participants)
+          && d.get('unread', {}) == {};
+      }
+
+      function groupChanged() {
+        return request.resource.data.diff(resource.data).affectedKeys();
+      }
+
+      // Account deletion by an unverified legacy member: drop my own preview.
+      function groupRemovalOnly() {
+        return groupChanged().hasOnly(['lastMsg'])
+          && !('lastMsg' in request.resource.data)
+          && resource.data.lastMsg.senderId == request.auth.uid;
+      }
+
+      // Sending, reading, clearing or hiding. Membership, admin and group info
+      // are untouched. Others' counters can't be checked per key (no loops):
+      // any member may bump them, but only together with a new message.
+      function groupActivityOk() {
+        let d = request.resource.data;
+        let o = resource.data;
+        let me = request.auth.uid;
+        let msgChanged = d.get('lastMsg', null) != o.get('lastMsg', null);
+        let newMsg = msgChanged && ('lastMsg' in d);
+        let unreadKeys = changedKeys('unread', o);
+        let tsChanged = d.get('lastTimestamp', null) != o.get('lastTimestamp', null);
+        return groupChanged().hasOnly(['lastTimestamp', 'lastMsg', 'unread',
+                                       'clearedAt', 'deletedAt'])
+          && (verified() || groupRemovalOnly())
+          && (!msgChanged
+              || (newMsg ? validLastMsgV3(d.lastMsg, o.participants)
+                         : o.lastMsg.senderId == me))
+          && (newMsg || (!unreadKeys.hasAny(o.participants.removeAll([me])) && !tsChanged))
+          && (!('unread' in d) || d.unread is map)
+          && unreadKeys.hasOnly(o.participants)
+          && (!(me in unreadKeys) || d.unread[me] == 0)
+          && (!('clearedAt' in d) || d.clearedAt is map)
+          && (!('deletedAt' in d) || d.deletedAt is map)
+          && ownTimestampOnly('clearedAt', o)
+          && ownTimestampOnly('deletedAt', o)
+          && (!tsChanged || d.lastTimestamp == request.time);
+      }
+
+      // Admin renames the group and/or adds/removes members. New members can
+      // only read the title if it is re-encrypted for them, so adding members
+      // must rewrite `meta` for the new member list.
+      function groupAdminEditOk() {
+        let d = request.resource.data;
+        let o = resource.data;
+        return o.admin == request.auth.uid && verified()
+          && groupChanged().hasOnly(['participants', 'meta'])
+          && validMemberList(d.participants, 1)
+          && request.auth.uid in d.participants
+          && (!('meta' in groupChanged()) || validMeta(d.meta, d.participants))
+          && (d.participants.toSet().difference(o.participants.toSet()).size() == 0
+              || 'meta' in groupChanged());
+      }
+
+      // Leave (also used by account deletion, so no verification needed).
+      // An admin who leaves hands the role to a remaining member.
+      function groupLeaveOk() {
+        let d = request.resource.data;
+        let o = resource.data;
+        let me = request.auth.uid;
+        return groupChanged().hasOnly(['participants', 'admin'])
+          && d.participants == o.participants.removeAll([me])
+          && (o.admin != me
+              ? d.admin == o.admin
+              : (d.participants.size() == 0 ? d.admin == me
+                                            : d.admin in d.participants));
+      }
+
+      // ── Access ────────────────────────────────────────────────────────────
+
+      allow get: if isMember() || isGroupMember(resource.data);
       allow list: if signedIn() && request.auth.uid in resource.data.participants;
 
-      allow create: if isMember() && verified()
-        && validParticipants(request.resource.data)
-        && request.resource.data.keys().hasOnly(chatKeys())
-        && validLastMsg(request.resource.data)
-        && validChatState({});
+      allow create: if (isMember() && verified()
+          && validParticipants(request.resource.data)
+          && request.resource.data.keys().hasOnly(chatKeys())
+          && validLastMsg(request.resource.data)
+          && validChatState({}))
+        || (isGroupId() && verified() && validNewGroup());
 
-      allow update: if isMember()
-        && (verified() || removalOnly())
-        && validParticipants(request.resource.data)
-        && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(chatKeys().concat(['lastMessage', 'lastMessageCipher',
-                                         'lastMessageIv', 'lastReadUpdate']))
-        && legacyOk()
-        && (!('lastMsg' in request.resource.data.diff(resource.data).affectedKeys())
-            || validLastMsg(request.resource.data))
-        && validChatState(resource.data);
+      allow update: if (isMember()
+          && (verified() || removalOnly())
+          && validParticipants(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(chatKeys().concat(['lastMessage', 'lastMessageCipher',
+                                           'lastMessageIv', 'lastReadUpdate']))
+          && legacyOk()
+          && (!('lastMsg' in request.resource.data.diff(resource.data).affectedKeys())
+              || validLastMsg(request.resource.data))
+          && validChatState(resource.data))
+        || (isGroupMember(resource.data)
+            && (groupActivityOk() || groupAdminEditOk() || groupLeaveOk()));
 
       // Chats are hidden per user (deletedAt), never deleted from the client.
       allow delete: if false;
@@ -281,10 +429,24 @@ service cloud.firestore {
       // =======================================================================
       match /messages/{messageId} {
 
-        function validMessage(d) {
-          return d.keys().hasOnly(['senderId', 'content', 'type', 'encrypted',
-                                   'timestamp', 'status', 'iv', 'v',
-                                   'senderKey', 'recipientKey'])
+        function members() {
+          return isGroupId()
+            ? get(/databases/$(database)/documents/chats/$(chatId)).data.participants
+            : pair();
+        }
+
+        function canAccess() {
+          return isGroupId()
+            ? (signedIn() && request.auth.uid in members())
+            : isMember();
+        }
+
+        // Legacy v2 (direct chats only): one pairwise key.
+        function validMessageV2(d) {
+          return !isGroupId()
+            && d.keys().hasOnly(['senderId', 'content', 'type', 'encrypted',
+                                 'timestamp', 'status', 'iv', 'v',
+                                 'senderKey', 'recipientKey'])
             && d.senderId == request.auth.uid
             && d.type == 'text'
             // Server only ever stores ciphertext.
@@ -298,10 +460,27 @@ service cloud.firestore {
             && d.status == {'read': false};
         }
 
-        allow read: if isMember();
-        allow create: if isMember() && verified() && validMessage(request.resource.data);
+        // v3: content key wrapped per member. Direct messages must be
+        // readable by both people.
+        function validMessageV3(d) {
+          return d.keys().hasOnly(['senderId', 'content', 'type', 'encrypted',
+                                   'timestamp', 'status', 'iv', 'v',
+                                   'senderKey', 'wraps'])
+            && validEnc(d, members(), 40000)
+            && (isGroupId() || d.wraps.keys().hasAll(pair()))
+            && d.type == 'text'
+            && d.encrypted == true
+            && d.timestamp == request.time
+            && d.status == {'read': false};
+        }
 
-        // Read receipts: only the recipient, only status.read -> true.
+        allow read: if canAccess();
+        allow create: if canAccess() && verified()
+          && (validMessageV3(request.resource.data)
+              || validMessageV2(request.resource.data));
+
+        // Read receipts (direct chats): only the recipient, only
+        // status.read -> true. Groups get receipts in v0.2 step 4.
         allow update: if isMember() && verified()
           && resource.data.senderId != request.auth.uid
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
@@ -309,8 +488,20 @@ service cloud.firestore {
 
         // Only the sender may delete their own message (used by account
         // deletion). "Clear chat" stays per user via clearedAt.
-        allow delete: if isMember() && resource.data.senderId == request.auth.uid;
+        allow delete: if canAccess() && resource.data.senderId == request.auth.uid;
       }
+    }
+
+    // ── MY MESSAGES ANYWHERE (account deletion) ─────────────────────────────
+    // Collection-group sweep so deletion also reaches messages I sent in
+    // groups I have left or was removed from (no longer readable via the
+    // chat). Only my own messages; the query must filter on senderId.
+    match /{path=**}/messages/{messageId} {
+      allow list: if request.auth != null
+        && resource.data.senderId == request.auth.uid
+        && request.query.limit <= 400;
+      allow delete: if request.auth != null
+        && resource.data.senderId == request.auth.uid;
     }
   }
 }

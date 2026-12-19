@@ -151,6 +151,44 @@ class UserService {
         .toList();
   }
 
+  /// Public profiles for [uids] (group members). Reads from the server so
+  /// keys are current. With [allowCache] an offline read falls back to the
+  /// cache, where a missing uid may just be uncached: only callers that
+  /// display names may allow it. Without it, a uid missing from the result
+  /// has no profile (deleted account). Chunks of 20: the rules cap list
+  /// queries at 20 documents.
+  static Future<Map<String, UserModel>> fetchProfiles(
+    Iterable<String> uids, {
+    bool allowCache = false,
+  }) async {
+    final ids = uids.where((u) => u.isNotEmpty).toSet().toList();
+    final result = <String, UserModel>{};
+    for (var i = 0; i < ids.length; i += 20) {
+      final chunk = ids.skip(i).take(20).toList();
+      final query = _db
+          .collection('users')
+          .where(FieldPath.documentId, whereIn: chunk)
+          .limit(20);
+      QuerySnapshot<Map<String, dynamic>> snap;
+      try {
+        snap = await query.get(const GetOptions(source: Source.server));
+      } on FirebaseException catch (e) {
+        if (!allowCache || e.code != 'unavailable') rethrow;
+        snap = await query.get(const GetOptions(source: Source.cache));
+      }
+      for (final doc in snap.docs) {
+        final user = UserModel.fromFirestore(doc.data());
+        result[doc.id] = UserModel(
+          uid: doc.id,
+          username: user.username,
+          photoUrl: user.photoUrl,
+          publicKey: user.publicKey,
+        );
+      }
+    }
+    return result;
+  }
+
   static Future<String> emailHash(String email) async {
     final hash = await Sha256().hash(utf8.encode(email.trim().toLowerCase()));
     return hash.bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();

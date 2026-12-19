@@ -24,15 +24,18 @@ Services/
   authentication.dart     interactive sign-in/out
   account_deletion_service.dart  re-auth + full account/data deletion
   user_service.dart       public/private profile docs, search, photo
-  chat_service.dart       chat list, send, read receipts, clear/delete
-  encryption_service.dart E2EE (current + retired keys)
+  chat_service.dart       chat list, send (direct + group), read receipts, clear/delete
+  group_service.dart      group create/rename/add/remove/leave, encrypted title
+  message_crypto.dart     v3 per-message key + per-member wraps (pure, unit-tested)
+  encryption_service.dart E2EE (current + retired keys), v3 seal/open, v1/v2 decrypt
   key_backup_crypto.dart  backup KDFs + seal/open (pure, unit-tested)
   key_backup_service.dart backup doc, enable/restore/update/turn off
   notification_service.dart FCM + local notifications
-Screens/                  LoginScren, ChatListScreen, chatScreen, Onboarding/, Profile/, Backup/
+Screens/                  LoginScren, ChatListScreen, chatScreen (direct + group), Onboarding/, Profile/, Backup/,
+                          Groups/ (member picker, new group, group info)
 theme/                    AppColors extension, light/dark themes, ThemeController
 utils/log.dart            debug-only logging
-widgets/                  krush_loader, avatar_image
+widgets/                  krush_loader, avatar_image, initials_avatar (+ GroupAvatar)
 ```
 
 ## Data model
@@ -41,23 +44,30 @@ widgets/                  krush_loader, avatar_image
 users/{uid}                    uid, username, usernameLower, emailHash, photoUrl, publicKey, createdAt
 users/{uid}/private/account    email, fcmToken, currentSessionId, onboardingDone
 users/{uid}/private/keyBackup  v=1, method, salt, kdf?{m,t,p}, nonce, ciphertext, publicKey, updatedAt
-chats/{uidA_uidB}              participants[2], lastTimestamp, lastMsg{content,iv,v,senderId,senderKey,recipientKey},
+chats/{uidA_uidB}              participants[2], lastTimestamp, lastMsg{v3 payload + id | v2 payload},
                                unread{uid:int}, clearedAt{uid:ts}, deletedAt{uid:ts}
-chats/{id}/messages/{id}       senderId, content(hex ct+mac), iv(hex), v=2, senderKey, recipientKey,
-                               type='text', encrypted=true, timestamp, status{read}
+chats/{g-<20 alnum>}           type='group', participants[1..32], admin, meta{v3 payload of {"title"}},
+                               createdAt, lastTimestamp, lastMsg?, unread, clearedAt, deletedAt
+chats/{id}/messages/{id}       v=3: senderId, senderKey, iv, content, wraps{uid:{k,n,pk}}
+                               (v=2 old direct: senderId, content, iv, senderKey, recipientKey)
+                               + type='text', encrypted=true, timestamp, status{read}
 ```
 
-Chat id = the two uids sorted and joined with `_`.
+Direct chat id = the two uids sorted and joined with `_`. Group id = `g-` + 20 alphanumerics (a Firestore auto id).
 
 Indexes (`firestore.indexes.json`): chats `participants` array-contains + `lastTimestamp` desc; messages `status.read` + `senderId`.
 
 ## E2EE scheme
 
 1. On sign-in, `EncryptionService.initKeyPair(uid)` loads the X25519 key pair (secure storage) and publishes the public key if it differs. It creates one only with `allowGenerate: true`, which only AuthController passes, after the backup check (see Key backup). Calls are serialized; an existing private key is never replaced (public key re-derived from it).
-2. Send: fetch recipient `publicKey` → `key = HKDF-SHA256(X25519(myPriv, recipientPub), salt "krushchat-e2ee-v2", info sorted pubkeys)` → AES-256-GCM(text, nonce 12B, AAD `chatId|senderId`) → store ciphertext+MAC, nonce, both public keys.
-3. Receive: pick my key/peer key from the message by sender; use my current or retired private key whose public key matches the one on the message; none → "keyChanged" (prompt to restore the backup); else derive and decrypt.
-4. Server sees only ciphertext + public keys. Push body is generic.
-5. Legacy v1 messages: raw X25519 key, no AAD, peer key from current profile (decrypt only).
+2. Send (v3, all chats since step 3, `MessageCrypto.seal`):
+   - random 256-bit content key (CEK); `commit = HMAC-SHA256(CEK, "krushchat-v3-commit|<context>")`; `content = commit ‖ AES-256-GCM(CEK, iv, text, AAD "krushchat-v3|<context>|<senderId>")`; `digest = SHA-256(iv‖content)`. The commitment is checked before decrypting (key-committing: all members see the same text).
+   - for every member incl. the sender: `wrapKey = HKDF-SHA256(X25519(myPriv, memberPub), salt "krushchat-e2ee-v3-wrap", info sorted pubkeys)`; `wraps[uid] = {k: AES-GCM(wrapKey, n, CEK, AAD "krushchat-v3-wrap|<context>|<senderId>|<uid>|<digest>"), n, pk: memberPub}`.
+   - context = `m|chatId|messageId` (messages, `lastMsg` carries `id`) or `t|chatId` (group title). Binding the message id and recipient uid stops copying a message, a wrap or a preview to another chat, message or slot.
+3. Receive: take `wraps[me]`; no entry → `notForMe` (sent before I joined; hidden). Pick my current or retired private key matching `pk`; none → "keyChanged" (restore backup). Unwrap CEK with the sender's `senderKey`, then decrypt content.
+4. Server sees only ciphertext, public keys, member uids and timing. Push body is generic; group pushes never include the (encrypted) title.
+5. Decrypt-only: v2 (pairwise HKDF key, AAD `chatId|senderId`), v1 (raw X25519, no AAD).
+6. Cost: one X25519 + HKDF per member per message (cached per key pair, 500 entries). Max 32 members → payload ≤ ~32 × 92 bytes of wraps.
 
 See `security.md` for limitations (TOFU only, backup optional).
 
@@ -65,8 +75,9 @@ See `security.md` for limitations (TOFU only, backup optional).
 
 - Auth: `authStateChanges` → `AuthController._handleAuthChanged` → email gate → `UserService.ensureProfile` (creates profile, migrates legacy public fields) → key restore gate → `initKeyPair(allowGenerate)` → read private doc (onboarding, session) → `_initSession` → profile listener → `saveToken`.
 - Single device: fresh interactive sign-in writes a new random session id; other devices see a mismatch and sign out. Restored sessions never overwrite the server id.
-- Send: blocked if the peer key changed and wasn't acknowledged. Then one batch = chat doc merge (participants, lastTimestamp, lastMsg, `unread.{peer}` +1, legacy fields deleted) + message create.
-- Read: chat screen marks incoming unread messages read and resets `unread.{me}` only when needed.
+- Send (direct): blocked if the peer key changed and wasn't acknowledged. Then one batch = chat doc merge (participants, lastTimestamp, lastMsg, `unread.{peer}` +1, legacy fields deleted) + message create.
+- Send (group): server read of the chat doc (membership) + `UserService.fetchProfiles` (fresh keys, `whereIn` chunks of 20) → blocked if any member's key changed unacknowledged → seal for members with a profile (deleted accounts skipped) → batch: message create + chat `update` (never creates the doc).
+- Read: direct chat marks incoming unread messages read and resets `unread.{me}` only when needed. Groups only reset `unread.{me}` (read receipts deferred to step 4).
 - Clear/delete chat: per user via `clearedAt` / `deletedAt`; the other participant is unaffected.
 - Navigation: `main.dart` root is an Obx auth gate (splash / login / onboarding / chat list). On sign-out the auth listener pops to it.
 
@@ -75,6 +86,19 @@ Web: `hosting/` (Firebase Hosting) holds the account deletion page; plain HTML/J
 Release/signing: `release.md`.
 
 Other docs: `prd.md`, `flow.md`, `design.md`, `security.md`, `play-store-checklist.md`.
+
+## Groups (v0.2 step 3)
+- `GroupService` (`lib/Services/group_service.dart`). Writes run in transactions (fail offline, no queued membership changes).
+  - create: admin = creator, 2–32 members incl. creator, all keys valid and acknowledged, title sealed for all members.
+  - rename (admin): re-seal title for current members; members whose account is gone are dropped in the same write.
+  - add (admin): re-seal title for old + new members (rules require a new `meta` when members are added).
+  - remove (admin): participants only. The removed member keeps the old title wrap (sees the title as it was).
+  - leave (anyone): remove self; an admin hands the role to the first remaining member. The last one out leaves an empty doc (no cleanup yet).
+- New members get no wraps for older messages → those are hidden for them.
+- Rules (`firestore.rules`, CHATS): group create/update/message paths are separate from direct ones and guarded by `isGroupId()` so no branch can error into another. Message `wraps` keys must be ⊆ current members and include the sender; `lastMsg` must point to an existing message by the same sender (`getAfter`). Emulator: 70 checks (scratchpad `rules_groups.mjs`).
+- Push (`functions/index.js` `onNewMessage`): every member except the sender, body "New group message"; payload `{senderId, chatId}`; tap opens the group if the id matches `^g-[A-Za-z0-9]{20}$`.
+- Account deletion (app + web): per chat, delete own messages and own `lastMsg`, then leave each group in a transaction (admin handed on). Finally a collection-group sweep (`messages where senderId == me`) deletes messages in groups already left. Rule `/{path=**}/messages`, index override `messages.senderId` (collection group) in `firestore.indexes.json`.
+- Member profiles for encryption are read from the server only (`fetchProfiles`), so an offline cache can never drop a member's wrap. Group sends fail offline.
 
 ## v0.2 plan (decided 2026-12-08)
 Blaze plan: yes (budget alert $5). Build order, one branch each:

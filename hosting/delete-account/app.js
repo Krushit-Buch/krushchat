@@ -30,6 +30,8 @@ import {
   limit,
   writeBatch,
   updateDoc,
+  runTransaction,
+  collectionGroup,
   deleteDoc,
   deleteField,
   setDoc,
@@ -178,25 +180,65 @@ async function deleteChatData(uid) {
     query(collection(db, 'chats'), where('participants', 'array-contains', uid)),
   );
   for (const chat of chats.docs) {
-    // Paged: 400 deletes per batch (Firestore limit is 500 writes).
-    for (;;) {
-      const mine = await getDocs(
-        query(collection(chat.ref, 'messages'), where('senderId', '==', uid), limit(400)),
+    try {
+      await cleanChat(chat, uid);
+    } catch (e) {
+      // Removed from a group during the sweep: no access any more. Its
+      // messages are reached by the collection-group pass below.
+      if (!chat.id.startsWith('g-') || e?.code !== 'permission-denied') throw e;
+    }
+  }
+
+  // Messages in groups already left or removed from: not reachable through
+  // the chats above. Collection-group query, own messages only.
+  for (;;) {
+    const rest = await getDocs(
+      query(collectionGroup(db, 'messages'), where('senderId', '==', uid), limit(400)),
+    );
+    if (rest.empty) break;
+    const batch = writeBatch(db);
+    rest.docs.forEach((m) => batch.delete(m.ref));
+    await batch.commit();
+    if (rest.size < 400) break;
+  }
+}
+
+async function cleanChat(chat, uid) {
+  // Paged: 400 deletes per batch (Firestore limit is 500 writes).
+  for (;;) {
+    const mine = await getDocs(
+      query(collection(chat.ref, 'messages'), where('senderId', '==', uid), limit(400)),
+    );
+    if (mine.empty) break;
+    const batch = writeBatch(db);
+    mine.docs.forEach((m) => batch.delete(m.ref));
+    await batch.commit();
+    if (mine.size < 400) break;
+  }
+  const data = chat.data();
+  const update = {};
+  if (data.lastMsg && data.lastMsg.senderId === uid) update.lastMsg = deleteField();
+  // Legacy previews have no sender; old app builds could store plaintext.
+  for (const f of ['lastMessage', 'lastMessageCipher', 'lastMessageIv']) {
+    if (f in data) update[f] = deleteField();
+  }
+  if (Object.keys(update).length) await updateDoc(chat.ref, update);
+
+  // Groups: leave, handing the admin role on. Separate write (the rules
+  // allow a leave to change only participants and admin), re-read in a
+  // transaction so a membership change during the sweep can't make it fail.
+  if (chat.id.startsWith('g-')) {
+    await runTransaction(db, async (tx) => {
+      const fresh = (await tx.get(chat.ref)).data() || {};
+      const members = (Array.isArray(fresh.participants) ? fresh.participants : []).filter(
+        (p) => typeof p === 'string',
       );
-      if (mine.empty) break;
-      const batch = writeBatch(db);
-      mine.docs.forEach((m) => batch.delete(m.ref));
-      await batch.commit();
-      if (mine.size < 400) break;
-    }
-    const data = chat.data();
-    const update = {};
-    if (data.lastMsg && data.lastMsg.senderId === uid) update.lastMsg = deleteField();
-    // Legacy previews have no sender; old app builds could store plaintext.
-    for (const f of ['lastMessage', 'lastMessageCipher', 'lastMessageIv']) {
-      if (f in data) update[f] = deleteField();
-    }
-    if (Object.keys(update).length) await updateDoc(chat.ref, update);
+      if (!members.includes(uid)) return;
+      const rest = members.filter((p) => p !== uid);
+      const leave = { participants: rest };
+      if (fresh.admin === uid && rest.length) leave.admin = rest[0];
+      tx.update(chat.ref, leave);
+    });
   }
 }
 

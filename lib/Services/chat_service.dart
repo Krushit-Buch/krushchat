@@ -1,6 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:krushchat/Services/encryption_service.dart';
+import 'package:krushchat/Services/group_service.dart';
+import 'package:krushchat/Services/message_crypto.dart';
 import 'package:krushchat/Services/user_service.dart';
 import 'package:krushchat/models/user_model.dart';
 import 'package:krushchat/utils/log.dart';
@@ -13,13 +15,18 @@ class ChatSendException implements Exception {
   String toString() => message;
 }
 
-/// Chat document (`chats/{uidA_uidB}`, uids sorted):
-///   participants  [uidA, uidB]
+/// Chat documents (`chats/{id}`):
+///   Direct `uidA_uidB` (uids sorted). Group `g-<20 chars>` (see
+///   [GroupService] for type/admin/meta).
+///   participants  member uids
 ///   lastTimestamp server timestamp of the last message
-///   lastMsg       encrypted copy of the last message (same shape as a message)
-///   unread        { uid: int }  unread count per participant
-///   clearedAt     { uid: ts }   "clear chat" for that participant only
+///   lastMsg       encrypted copy of the last message (+ its `id`)
+///   unread        { uid: int }  unread count per member
+///   clearedAt     { uid: ts }   "clear chat" for that member only
 ///   deletedAt     { uid: ts }   "delete chat" (hidden until a newer message)
+///
+/// Messages are v3 ([MessageCrypto]): one content key per message, wrapped
+/// for every member. v1/v2 messages stay readable.
 class ChatService {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
@@ -38,8 +45,35 @@ class ChatService {
     return '${uids[0]}_${uids[1]}';
   }
 
+  static bool isGroupId(String chatId) => chatId.startsWith('g-');
+
   DocumentReference<Map<String, dynamic>> chatRef(String chatId) =>
       _firestore.collection('chats').doc(chatId);
+
+  /// Member uids of a chat document, ignoring malformed entries.
+  static List<String> membersOf(Map<String, dynamic>? data) {
+    final raw = data?['participants'];
+    return raw is List ? raw.whereType<String>().toList() : <String>[];
+  }
+
+  static int unreadFor(Map<String, dynamic>? data, String uid) {
+    final unread = data?['unread'];
+    final v = unread is Map ? unread[uid] : null;
+    return v is num && v > 0 ? v.toInt() : 0;
+  }
+
+  /// User-facing text for a member whose public key can't be used.
+  static String badKeyMessage(String? name) =>
+      '${name ?? 'Someone'}\'s security key can\'t be used. They need to '
+      'reinstall KrushChat; a group admin can remove them meanwhile.';
+
+  /// Names of [members] whose security key changed since first seen and
+  /// hasn't been acknowledged (TOFU). First-seen keys are pinned silently.
+  static List<String> changedKeyNames(Iterable<UserModel> members) => [
+    for (final u in members)
+      if (EncryptionService.instance.hasPeerKeyChanged(u.uid, u.publicKey))
+        u.username,
+  ];
 
   // ── Search ────────────────────────────────────────────────────────────────
 
@@ -67,44 +101,76 @@ class ChatService {
     QueryDocumentSnapshot<Map<String, dynamic>> doc,
     String me,
   ) async {
-    final data = doc.data();
-    final participants = List<String>.from(data['participants'] ?? const []);
-    final otherUid = participants.firstWhere(
-      (uid) => uid != me,
-      orElse: () => '',
-    );
-    if (otherUid.isEmpty) return null;
+    try {
+      final data = doc.data();
+      final participants = membersOf(data);
+      final lastTs = data['lastTimestamp'] is Timestamp
+          ? data['lastTimestamp'] as Timestamp
+          : null;
+      final deletedAt = timestampFor(data['deletedAt'], me);
+      if (deletedAt != null && !_isAfter(lastTs, deletedAt)) return null;
 
-    final lastTs = data['lastTimestamp'] as Timestamp?;
-    final deletedAt = timestampFor(data['deletedAt'], me);
-    if (deletedAt != null && !_isAfter(lastTs, deletedAt)) return null;
+      final clearedAt = timestampFor(data['clearedAt'], me);
+      final showLast = clearedAt == null || _isAfter(lastTs, clearedAt);
+      final unread = unreadFor(data, me);
 
-    final clearedAt = timestampFor(data['clearedAt'], me);
-    final unread = ((data['unread'] as Map?)?[me] as num?)?.toInt() ?? 0;
+      if (isGroupId(doc.id)) {
+        final results = await Future.wait([
+          GroupService.titleOf(doc.id, data, me),
+          showLast
+              ? _previewText(doc.id, data, me, group: true)
+              : Future<String?>.value(null),
+        ]);
+        return ChatPreview(
+          chatId: doc.id,
+          isGroup: true,
+          title: results[0] ?? GroupService.fallbackTitle,
+          memberCount: participants.length,
+          lastMessage: results[1],
+          lastTimestamp: lastTs,
+          unreadCount: unread,
+        );
+      }
 
-    final results = await Future.wait([
-      _getUser(otherUid),
-      clearedAt != null && !_isAfter(lastTs, clearedAt)
-          ? Future<String?>.value(null)
-          : _previewText(doc.id, data, me, otherUid),
-    ]);
+      final otherUid = participants.firstWhere(
+        (uid) => uid != me,
+        orElse: () => '',
+      );
+      if (otherUid.isEmpty) return null;
 
-    return ChatPreview(
-      chatId: doc.id,
-      otherUser: results[0] as UserModel,
-      lastMessage: results[1] as String?,
-      lastTimestamp: lastTs,
-      unreadCount: unread,
-      peerDeleted: _deletedUsers.contains(otherUid),
-    );
+      final results = await Future.wait([
+        _getUser(otherUid),
+        showLast
+            ? _previewText(doc.id, data, me, peerUid: otherUid)
+            : Future<String?>.value(null),
+      ]);
+      final other = results[0] as UserModel;
+      return ChatPreview(
+        chatId: doc.id,
+        isGroup: false,
+        otherUser: other,
+        title: other.username,
+        photoUrl: other.photoUrl,
+        memberCount: 2,
+        lastMessage: results[1] as String?,
+        lastTimestamp: lastTs,
+        unreadCount: unread,
+        peerDeleted: _deletedUsers.contains(otherUid),
+      );
+    } catch (e) {
+      // One malformed chat must not break the whole list.
+      logDebug('Chat preview error (${e.runtimeType})');
+      return null;
+    }
   }
 
   Future<String?> _previewText(
     String chatId,
     Map<String, dynamic> chat,
-    String me,
-    String otherUid,
-  ) async {
+    String me, {
+    String? peerUid,
+    bool group = false,
+  }) async {
     Map<String, dynamic>? msg;
     String? cacheId;
 
@@ -124,13 +190,21 @@ class ChatService {
       data: msg,
       chatId: chatId,
       myUid: me,
-      peerUid: otherUid,
+      peerUid: peerUid,
       cacheId: cacheId,
     );
-    if (result.isOk) return result.text;
-    return result.error == DecryptError.legacyPlaintext
+    if (result.error == DecryptError.notForMe) return null;
+    final text = result.isOk
+        ? result.text
+        : result.error == DecryptError.legacyPlaintext
         ? 'Message removed'
         : 'Encrypted message';
+    if (!group) return text;
+
+    final senderId = msg['senderId'];
+    if (senderId is! String) return text;
+    final name = senderId == me ? 'You' : (await _getUser(senderId)).username;
+    return '$name: $text';
   }
 
   Future<UserModel> _getUser(String uid) async {
@@ -160,20 +234,27 @@ class ChatService {
 
   // ── Messages ──────────────────────────────────────────────────────────────
 
-  /// Encrypts and sends [content]. Never falls back to plaintext.
-  Future<void> sendMessage({
-    required String receiverId,
-    required String content,
-  }) async {
-    final me = _me;
+  String _validated(String content) {
     final text = content.trim();
-    if (text.isEmpty) return;
     if (text.length > maxMessageLength) {
       throw const ChatSendException(
         'Message is too long (max $maxMessageLength characters).',
       );
     }
+    return text;
+  }
 
+  /// Encrypts and sends [content] to [receiverId]. Never falls back to
+  /// plaintext.
+  Future<void> sendDirectMessage({
+    required String receiverId,
+    required String content,
+  }) async {
+    final me = _me;
+    final text = _validated(content);
+    if (text.isEmpty) return;
+
+    await _ensureKeys(me);
     final chatId = chatIdFor(me, receiverId);
     // Server read, so a deleted account isn't masked by a cached profile.
     // Falls back to cache offline (the message is queued anyway).
@@ -201,49 +282,148 @@ class ChatService {
       );
     }
 
-    final EncryptedPayload payload;
-    try {
-      payload = await EncryptionService.instance.encryptMessage(
-        plaintext: text,
-        chatId: chatId,
-        senderUid: me,
-        recipientKey: recipientKey,
-      );
-    } on E2eeUnavailableException catch (e) {
-      throw ChatSendException(e.message);
-    }
-
-    final participants = [me, receiverId]..sort();
     final ref = chatRef(chatId);
     final msgRef = ref.collection('messages').doc();
-    final batch = _firestore.batch();
+    final sealed = await _seal(text, chatId, msgRef.id, me, {
+      receiverId: recipientKey,
+    });
 
+    final batch = _firestore.batch();
     batch.set(ref, {
-      'participants': participants,
+      'participants': [me, receiverId]..sort(),
       'lastTimestamp': FieldValue.serverTimestamp(),
-      'lastMsg': {...payload.toMap(), 'senderId': me},
+      'lastMsg': {...sealed, 'id': msgRef.id},
       'unread': {receiverId: FieldValue.increment(1)},
       // Remove legacy preview fields (old builds could store plaintext).
       'lastMessage': FieldValue.delete(),
       'lastMessageCipher': FieldValue.delete(),
       'lastMessageIv': FieldValue.delete(),
     }, SetOptions(merge: true));
-    batch.set(msgRef, {
-      ...payload.toMap(),
-      'senderId': me,
-      'type': 'text',
-      'encrypted': true,
-      'timestamp': FieldValue.serverTimestamp(),
-      'status': {'read': false},
+    batch.set(msgRef, _messageDoc(sealed));
+    await batch.commit();
+  }
+
+  /// Encrypts [content] for every current member of group [chatId] and sends
+  /// it. Membership and keys are read fresh from the server.
+  Future<void> sendGroupMessage({
+    required String chatId,
+    required String content,
+  }) async {
+    final me = _me;
+    final text = _validated(content);
+    if (text.isEmpty) return;
+
+    await _ensureKeys(me);
+    // Server reads only: a cached member list or profile set could silently
+    // leave a member out of the message. Offline group sends fail instead.
+    final ref = chatRef(chatId);
+    DocumentSnapshot<Map<String, dynamic>> chat;
+    try {
+      chat = await ref.get(const GetOptions(source: Source.server));
+    } on FirebaseException catch (e) {
+      if (e.code == 'permission-denied') {
+        throw const ChatSendException('You\'re no longer in this group.');
+      }
+      if (e.code == 'unavailable') {
+        throw const ChatSendException(
+          'You\'re offline. Group messages need a connection.',
+        );
+      }
+      rethrow;
+    }
+    final members = membersOf(chat.data());
+    if (!members.contains(me)) {
+      throw const ChatSendException('You\'re no longer in this group.');
+    }
+
+    final others = members.where((u) => u != me).toList();
+    final Map<String, UserModel> profiles;
+    try {
+      profiles = await UserService.fetchProfiles(others);
+    } on FirebaseException catch (e) {
+      if (e.code != 'unavailable') rethrow;
+      throw const ChatSendException(
+        'You\'re offline. Group messages need a connection.',
+      );
+    }
+    // A member without a profile deleted their account; nobody can encrypt
+    // to them any more.
+    final reachable = [
+      for (final uid in others)
+        if (profiles[uid] != null) profiles[uid]!,
+    ];
+    final changed = changedKeyNames(reachable);
+    if (changed.isNotEmpty) {
+      throw ChatSendException(
+        'Security key changed for ${changed.join(', ')}. Review the warning '
+        'at the top of the chat first.',
+      );
+    }
+
+    final msgRef = ref.collection('messages').doc();
+    final sealed = await _seal(
+      text,
+      chatId,
+      msgRef.id,
+      me,
+      {for (final u in reachable) u.uid: u.publicKey},
+      names: {for (final u in reachable) u.uid: u.username},
+    );
+
+    final batch = _firestore.batch();
+    batch.set(msgRef, _messageDoc(sealed));
+    batch.update(ref, {
+      'lastTimestamp': FieldValue.serverTimestamp(),
+      'lastMsg': {...sealed, 'id': msgRef.id},
+      for (final u in reachable) 'unread.${u.uid}': FieldValue.increment(1),
     });
     await batch.commit();
   }
 
+  Future<Map<String, dynamic>> _seal(
+    String text,
+    String chatId,
+    String messageId,
+    String me,
+    Map<String, String?> recipients, {
+    Map<String, String> names = const {},
+  }) async {
+    try {
+      return await EncryptionService.instance.seal(
+        plaintext: text,
+        context: MessageCrypto.messageContext(chatId, messageId),
+        senderUid: me,
+        recipients: recipients,
+      );
+    } on E2eeBadRecipientKeyException catch (e) {
+      throw ChatSendException(badKeyMessage(names[e.uid]));
+    } on E2eeUnavailableException catch (e) {
+      throw ChatSendException(e.message);
+    }
+  }
+
+  static Future<void> _ensureKeys(String me) async {
+    try {
+      await EncryptionService.instance.ensureKeys(me);
+    } on E2eeUnavailableException catch (e) {
+      throw ChatSendException(e.message);
+    }
+  }
+
+  static Map<String, dynamic> _messageDoc(Map<String, dynamic> sealed) => {
+    ...sealed,
+    'type': 'text',
+    'encrypted': true,
+    'timestamp': FieldValue.serverTimestamp(),
+    'status': {'read': false},
+  };
+
   /// Mark incoming messages in [chatId] as read and reset my unread counter.
+  /// Groups only reset the counter (receipts come in v0.2 step 4).
   /// Concurrent calls for the same chat are collapsed into one re-run.
   Future<void> markMessagesAsRead({
     required String chatId,
-    required String otherUid,
+    String? otherUid,
   }) async {
     if (!_markingRead.add(chatId)) {
       _markReadAgain.add(chatId);
@@ -259,24 +439,26 @@ class ChatService {
     }
   }
 
-  Future<void> _markReadOnce(String chatId, String otherUid) async {
+  Future<void> _markReadOnce(String chatId, String? otherUid) async {
     final me = FirebaseAuth.instance.currentUser?.uid;
     if (me == null) return;
     try {
-      final unread = await chatRef(chatId)
-          .collection('messages')
-          .where('status.read', isEqualTo: false)
-          .where('senderId', isEqualTo: otherUid)
-          .get();
+      if (!isGroupId(chatId) && otherUid != null) {
+        final unread = await chatRef(chatId)
+            .collection('messages')
+            .where('status.read', isEqualTo: false)
+            .where('senderId', isEqualTo: otherUid)
+            .get();
 
-      // Firestore batches are limited to 500 writes.
-      const chunk = 400;
-      for (var i = 0; i < unread.docs.length; i += chunk) {
-        final batch = _firestore.batch();
-        for (final doc in unread.docs.skip(i).take(chunk)) {
-          batch.update(doc.reference, {'status.read': true});
+        // Firestore batches are limited to 500 writes.
+        const chunk = 400;
+        for (var i = 0; i < unread.docs.length; i += chunk) {
+          final batch = _firestore.batch();
+          for (final doc in unread.docs.skip(i).take(chunk)) {
+            batch.update(doc.reference, {'status.read': true});
+          }
+          await batch.commit();
         }
-        await batch.commit();
       }
 
       // update() (not set) so opening a brand-new chat never tries to create
@@ -291,8 +473,7 @@ class ChatService {
     }
   }
 
-  /// Hide all current messages for me only. The other participant keeps
-  /// their copy.
+  /// Hide all current messages for me only. Other members keep their copy.
   Future<void> clearChat(String chatId) async {
     final me = _me;
     // update(): never creates a chat doc (rules require participants).
@@ -325,7 +506,15 @@ class ChatService {
 
 class ChatPreview {
   final String chatId;
-  final UserModel otherUser;
+  final bool isGroup;
+
+  /// The other person (direct chats only).
+  final UserModel? otherUser;
+
+  /// Other person's name, or the group title.
+  final String title;
+  final String? photoUrl;
+  final int memberCount;
   final String? lastMessage;
   final Timestamp? lastTimestamp;
   final int unreadCount;
@@ -335,7 +524,11 @@ class ChatPreview {
 
   ChatPreview({
     required this.chatId,
-    required this.otherUser,
+    required this.isGroup,
+    required this.title,
+    this.otherUser,
+    this.photoUrl,
+    this.memberCount = 2,
     this.lastMessage,
     this.lastTimestamp,
     this.unreadCount = 0,
