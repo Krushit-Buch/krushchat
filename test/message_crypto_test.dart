@@ -258,4 +258,168 @@ void main() {
       throwsArgumentError,
     );
   });
+  // ── Step 4: content key reuse (edits) and reactions ───────────────────────
+
+  Future<List<int>> keyOf(_Member m, Map<String, dynamic> data) async {
+    final r = await MessageCrypto.openKey(
+      data: data,
+      context: ctx,
+      myUid: m.uid,
+      keyFor: m.keyFor,
+    );
+    expect(r.status, OpenStatus.ok);
+    return r.key!;
+  }
+
+  test('every reader unwraps the same content key', () async {
+    final sealed = await sealFromA('hi');
+    final ka = await keyOf(a, sealed);
+    expect(await keyOf(b, sealed), ka);
+    expect(await keyOf(c, sealed), ka);
+    final none = await MessageCrypto.openKey(
+      data: sealed,
+      context: ctx,
+      myUid: d.uid,
+      keyFor: d.keyFor,
+    );
+    expect(none.status, OpenStatus.notForMe);
+    expect(none.key, isNull);
+  });
+
+  test('an edit re-sealed with the same key opens and keeps the key', () async {
+    final first = await sealFromA('first');
+    final cek = await keyOf(a, first);
+    final edited = await MessageCrypto.seal(
+      plaintext: 'second',
+      context: ctx,
+      senderUid: a.uid,
+      senderPair: a.pair,
+      senderPublicHex: a.pub,
+      recipients: {a.uid: a.pub, b.uid: b.pub},
+      contentKey: cek,
+    );
+    expect(edited['iv'], isNot(first['iv']));
+    expect((await openAs(b, edited)).text, 'second');
+    expect(await keyOf(b, edited), cek);
+  });
+
+  test('seal rejects a content key of the wrong size', () async {
+    expect(
+      () => MessageCrypto.seal(
+        plaintext: 'x',
+        context: ctx,
+        senderUid: a.uid,
+        senderPair: a.pair,
+        senderPublicHex: a.pub,
+        recipients: {a.uid: a.pub},
+        contentKey: List.filled(16, 1),
+      ),
+      throwsArgumentError,
+    );
+  });
+
+  test(
+    'a content key that does not match the commitment is rejected',
+    () async {
+      final one = await sealFromA('one');
+      final two = _copy(await sealFromA('two'));
+      // Wraps of payload one (valid for its CEK) on payload two's content.
+      two['wraps'] = one['wraps'];
+      final r = await MessageCrypto.openKey(
+        data: two,
+        context: ctx,
+        myUid: b.uid,
+        keyFor: b.keyFor,
+      );
+      expect(r.status, OpenStatus.failed);
+    },
+  );
+
+  test('reactions open for readers, bound to uid and message', () async {
+    final sealed = await sealFromA('hi');
+    final cek = await keyOf(b, sealed);
+    final r = await MessageCrypto.sealReaction(
+      reaction: '❤️',
+      cek: cek,
+      context: ctx,
+      uid: b.uid,
+    );
+    expect(r.keys, unorderedEquals(['n', 'c']));
+    expect(
+      await MessageCrypto.openReaction(
+        entry: r,
+        cek: cek,
+        context: ctx,
+        uid: b.uid,
+      ),
+      '❤️',
+    );
+    // Moved to another member's slot, another message, or another key.
+    expect(
+      await MessageCrypto.openReaction(
+        entry: r,
+        cek: cek,
+        context: ctx,
+        uid: c.uid,
+      ),
+      isNull,
+    );
+    expect(
+      await MessageCrypto.openReaction(
+        entry: r,
+        cek: cek,
+        context: MessageCrypto.messageContext('g-abc', 'msg2'),
+        uid: b.uid,
+      ),
+      isNull,
+    );
+    final other = await keyOf(b, await sealFromA('other'));
+    expect(
+      await MessageCrypto.openReaction(
+        entry: r,
+        cek: other,
+        context: ctx,
+        uid: b.uid,
+      ),
+      isNull,
+    );
+  });
+
+  test('reaction size limits and malformed entries', () async {
+    final cek = await keyOf(a, await sealFromA('hi'));
+    expect(
+      () => MessageCrypto.sealReaction(
+        reaction: '',
+        cek: cek,
+        context: ctx,
+        uid: 'u',
+      ),
+      throwsArgumentError,
+    );
+    expect(
+      () => MessageCrypto.sealReaction(
+        reaction: 'x' * 33,
+        cek: cek,
+        context: ctx,
+        uid: 'u',
+      ),
+      throwsArgumentError,
+    );
+    for (final bad in <Object?>[
+      null,
+      'str',
+      {'n': 'zz', 'c': 'aa'},
+      {'n': '0' * 24, 'c': '0' * 200},
+    ]) {
+      expect(
+        await MessageCrypto.openReaction(
+          entry: bad,
+          cek: cek,
+          context: ctx,
+          uid: 'u',
+        ),
+        isNull,
+      );
+    }
+  });
 }

@@ -23,6 +23,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   @override
   void initState() {
     super.initState();
+    // The root gate swaps screens without routes, so GetX never disposes
+    // this controller. A second account onboarding in the same app session
+    // would inherit the first one's page (profile step) and get no
+    // Skip/Next. Start fresh every time.
+    Get.delete<OnboardingController>(force: true);
     _ctrl = Get.put(OnboardingController());
     _pageController = PageController();
   }
@@ -30,6 +35,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   @override
   void dispose() {
     _pageController.dispose();
+    Get.delete<OnboardingController>(force: true);
     super.dispose();
   }
 

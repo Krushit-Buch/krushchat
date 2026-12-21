@@ -103,7 +103,57 @@ class GroupService {
     return t.isEmpty || t.length > maxTitleLength ? null : t;
   }
 
+  /// Members in [currentKeys] (uid → current public key) whose title wrap in
+  /// [data]'s `meta` is missing or was sealed for a different key (new device
+  /// without a backup). They see [fallbackTitle] until it's re-sealed.
+  /// Members without a usable key are skipped (nothing to seal for).
+  static List<String> staleTitleMembers(
+    Map<String, dynamic>? data,
+    Map<String, String?> currentKeys,
+  ) {
+    final meta = data?['meta'];
+    final wraps = meta is Map ? meta['wraps'] : null;
+    return [
+      for (final e in currentKeys.entries)
+        if (MessageCrypto.isValidPublicKey(e.value) &&
+            !(wraps is Map &&
+                wraps[e.key] is Map &&
+                (wraps[e.key] as Map)['pk'] == e.value))
+          e.key,
+    ];
+  }
+
   // ── Admin and member actions ──────────────────────────────────────────────
+
+  /// Admin: re-encrypts the current [title] when a member's wrap was sealed
+  /// for an old key, so they can read the name again. Same write as a rename
+  /// to the same name. Returns whether it wrote. Fails (GroupException) while
+  /// any key change is unacknowledged, like every other admin action.
+  static Future<bool> resealTitleIfStale(String chatId, String title) async {
+    final me = _me;
+    if (validateTitle(title) != null) return false;
+
+    return _transaction((tx) async {
+      final snap = await tx.get(_ref(chatId));
+      final info = _checkAdmin(GroupInfo.fromData(chatId, snap.data()), me);
+      final others = info.members.where((u) => u != me).toList();
+      final profiles = await _trustedProfiles(others, dropDeleted: true);
+      final stale = staleTitleMembers(snap.data(), {
+        for (final u in profiles.values) u.uid: u.publicKey,
+        me: EncryptionService.instance.myPublicKeyHex,
+      });
+      // Another device may have re-sealed it already.
+      if (stale.isEmpty) return false;
+      final keep = [me, ...others.where(profiles.containsKey)];
+      final meta = await _sealTitle(chatId, title.trim(), me, profiles);
+      tx.update(_ref(chatId), {
+        'meta': meta,
+        // Deleted accounts can't receive the title; drop them (as rename).
+        if (keep.length != info.members.length) 'participants': keep,
+      });
+      return true;
+    });
+  }
 
   /// Creates a group with [members] (not including me). Returns its chat id.
   static Future<String> create({
@@ -247,7 +297,10 @@ class GroupService {
     String me,
   ) async {
     final snap = await tx.get(_ref(chatId));
-    final info = GroupInfo.fromData(chatId, snap.data());
+    return _checkAdmin(GroupInfo.fromData(chatId, snap.data()), me);
+  }
+
+  static GroupInfo _checkAdmin(GroupInfo? info, String me) {
     if (info == null || !info.members.contains(me)) {
       throw const GroupException('You\'re no longer in this group.');
     }

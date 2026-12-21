@@ -17,6 +17,7 @@ import 'package:krushchat/controllers/auth_controller.dart';
 import 'package:krushchat/theme/app_theme.dart';
 import 'package:krushchat/theme/theme_controller.dart';
 import 'package:krushchat/Services/notification_service.dart';
+import 'package:krushchat/utils/emulator.dart';
 import 'package:krushchat/utils/log.dart';
 import 'package:krushchat/widgets/krush_loader.dart';
 
@@ -25,7 +26,9 @@ import 'package:krushchat/widgets/krush_loader.dart';
 @pragma('vm:entry-point')
 Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   await Firebase.initializeApp();
+  await connectEmulators();
   logDebug('Background message received');
+  await NotificationService.markDeliveredFromPush(message.data);
 }
 
 Future<void> main() async {
@@ -42,6 +45,9 @@ Future<void> main() async {
 
   // Initialize Firebase first
   await Firebase.initializeApp();
+  // Debug + --dart-define=USE_EMULATOR=true only; before any Firestore use.
+  await connectEmulators();
+  await guardBackendSwitch();
 
   // Finish an interrupted account deletion (local keys, Firestore cache)
   // before anything reads Firestore.
@@ -90,11 +96,21 @@ class MyApp extends StatelessWidget {
           // unfocus on outside taps on mobile. A tap on empty space closes
           // the keyboard; taps on buttons/fields still go to them (deeper
           // recognizers win the gesture arena).
-          builder: (context, child) => GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
-            child: child,
-          ),
+          builder: (context, child) {
+            final app = GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+              child: child,
+            );
+            // Never mistake an emulator build for the live app.
+            return useEmulator
+                ? Banner(
+                    message: 'EMULATOR',
+                    location: BannerLocation.topEnd,
+                    child: app,
+                  )
+                : app;
+          },
 
           // ── Auth-gated home ──────────────────────────────────────────────
           home: Obx(() {

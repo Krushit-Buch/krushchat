@@ -297,6 +297,44 @@ class AccountDeletionService {
       await batch.commit();
       if (rest.docs.length < 400) break;
     }
+
+    // My receipt and typing docs anywhere (also in groups I left).
+    for (final group in const ['receipts', 'typing']) {
+      while (true) {
+        final rest = await _db
+            .collectionGroup(group)
+            .where('u', isEqualTo: uid)
+            .limit(400)
+            .get();
+        if (rest.docs.isEmpty) break;
+        final batch = _db.batch();
+        for (final doc in rest.docs) {
+          batch.delete(doc.reference);
+        }
+        await batch.commit();
+        if (rest.docs.length < 400) break;
+      }
+    }
+  }
+
+  static Future<void> _removeReactions(
+    QueryDocumentSnapshot<Map<String, dynamic>> chat,
+    FieldPath reactionField,
+  ) async {
+    while (true) {
+      final reacted = await chat.reference
+          .collection('messages')
+          .where(reactionField, isNotEqualTo: null)
+          .limit(400)
+          .get();
+      if (reacted.docs.isEmpty) break;
+      final batch = _db.batch();
+      for (final doc in reacted.docs) {
+        batch.update(doc.reference, {reactionField: FieldValue.delete()});
+      }
+      await batch.commit();
+      if (reacted.docs.length < 400) break;
+    }
   }
 
   static Future<void> _cleanChat(
@@ -317,6 +355,16 @@ class AccountDeletionService {
       }
       await batch.commit();
       if (mine.docs.length < 400) break;
+    }
+
+    // My (encrypted) reactions on other people's messages. Best effort:
+    // the rule needs a verified email, and a failure here must not block
+    // deleting the account.
+    final reactionField = FieldPath(['reactions', uid]);
+    try {
+      await _removeReactions(chat, reactionField);
+    } catch (e) {
+      logDebug('reaction cleanup skipped: ${e.runtimeType}');
     }
 
     final data = chat.data();
@@ -365,7 +413,8 @@ class AccountDeletionService {
       for (final k in keys) {
         if (k == 'session_$uid' ||
             k == 'onboarding_$uid' ||
-            k.startsWith('peer_key_${uid}_')) {
+            k.startsWith('peer_key_${uid}_') ||
+            k.startsWith('hidden_msgs_${uid}_')) {
           await box.remove(k);
         }
       }

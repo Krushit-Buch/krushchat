@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:get/get.dart';
 import 'package:krushchat/Screens/chatScreen.dart';
+import 'package:krushchat/Services/receipts.dart';
 import 'package:krushchat/Services/user_service.dart';
 import 'package:krushchat/controllers/auth_controller.dart';
 import 'package:krushchat/models/user_model.dart';
@@ -161,7 +162,10 @@ class NotificationService {
   }
 
   static Future<void> _setupFcmListeners() async {
-    FirebaseMessaging.onMessage.listen(_showLocalNotification);
+    FirebaseMessaging.onMessage.listen((message) {
+      markDeliveredFromPush(message.data);
+      _showLocalNotification(message);
+    });
 
     FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
       _navigateToChat(message.data);
@@ -182,6 +186,31 @@ class NotificationService {
 
   /// Foreground banner. Only the sender id (and a group chat id) is carried
   /// in the tap payload.
+  /// A push for a chat reached this device: advance my delivery receipt
+  /// (the sender's second grey tick). Also called from the background
+  /// handler, where the signed-in user may still be loading.
+  static Future<void> markDeliveredFromPush(Map<String, dynamic> data) async {
+    try {
+      final chatId = data['chatId'];
+      if (chatId is! String) return;
+      final user =
+          FirebaseAuth.instance.currentUser ??
+          await FirebaseAuth.instance.authStateChanges().first.timeout(
+            const Duration(seconds: 5),
+            onTimeout: () => null,
+          );
+      if (user == null) return;
+      final pair = chatId.split('_');
+      final valid =
+          _groupId.hasMatch(chatId) ||
+          (pair.length == 2 && pair.contains(user.uid));
+      if (!valid) return;
+      await ReceiptService.instance.markDeliveredNow(chatId);
+    } catch (e) {
+      logDebug('Push receipt error (${e.runtimeType})');
+    }
+  }
+
   static Future<void> _showLocalNotification(RemoteMessage message) async {
     final notification = message.notification;
     if (notification == null) return;

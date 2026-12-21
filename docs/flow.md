@@ -58,7 +58,7 @@
 - A live listener on the private doc signs out when the id changes.
 
 ## Message send
-1. Validate (non-empty, ≤4000 chars).
+1. Validate (non-empty, ≤4000 chars). A reply adds `{id, sender, quote ≤100 chars}` inside the encrypted body (`f: 1`).
 2. Direct: read the recipient's `publicKey`. Group: read the chat doc from the server (am I still a member?) and every member's profile. Any key changed since first seen and not acknowledged → blocked ("Security key changed for …, review the warning").
 3. Encrypt (v3: one content key, wrapped for each member + me). Direct → one batch: chat doc merge (participants, `lastTimestamp`, `lastMsg`, peer `unread` +1) + message create. Group → message create + chat `update` (`lastMsg`, `lastTimestamp`, each member's `unread` +1).
 4. On failure: the text is restored to the input, and the snackbar offers Retry (resends the same text). Group failures also refresh the members' keys, so a new key-change banner appears.
@@ -71,9 +71,10 @@
 - Key changes: one banner lists every member whose key changed; OK acknowledges all of them. Sending is blocked until then.
 
 ## Message receive / read
-- Chat screen streams the chat doc (`clearedAt`) and the last 100 messages; decrypts per message (cached).
-- Direct: when unread incoming messages exist → mark read (batched) and reset `unread.{me}` via `update()`.
-- Group: when `unread.{me}` > 0 → reset it. No per-message read receipts yet (step 4). Bubbles show the sender's name above the first of a run; senders who left show "Former member" if their profile is gone.
+- Chat screen streams the chat doc (`clearedAt`), the last 100 messages, the chat's receipts and typing docs; decrypts per message (cached by path + iv, so an edit re-decrypts).
+- Delivered: the chat list sees an incoming `lastMsg` with my unread > 0 → my `d` = that timestamp. A push arriving (foreground or background) → `d` = server time.
+- Read: chat open and app in the foreground → my `d = r` = newest incoming message time, `unread.{me}` reset. Backgrounded → nothing is marked; on resume the screen marks again.
+- Bubbles show the sender's name above the first of a run (groups); senders who left show "Former member" if their profile is gone. Messages I hid ("delete for me") are filtered out.
 
 ## Clear / delete chat
 - Clear: `clearedAt.{me}` = server time. Older messages are hidden for me only.
@@ -82,3 +83,16 @@
 ## Notifications
 - Cloud Function (not deployed, needs Blaze) on message create → FCM to every member except the sender: title = sender name, body = "New message" (direct) or "New group message" (group, title is encrypted so never shown), data = {senderId, chatId}.
 - Tap → wait for auth setup → group id (`g-…`) opens the group (membership checked by rules); otherwise load the sender profile and open the direct chat.
+
+## Message actions (v0.2 step 4)
+- Long-press a bubble → sheet: reaction row (6 emojis, v3 messages I can read), Reply, Copy, Edit (mine, ≤15 min), Info (my group message), Delete.
+- Reply: swipe a bubble right past the threshold (haptic) or menu → "Replying to X" bar with the quote and ✕. Send → message carries the reply. Failure restores text and the reply bar.
+- Group name after a key change: a member on a new device without a backup sees "Group" until the admin opens the group and taps OK on the key-change warning; the admin's app then re-encrypts the name for the new key in the background.
+- Edit: menu → text goes into the input, "Editing message" bar, send button becomes ✓. Save → re-sealed with the same content key, "edited" label for everyone. Window passed / offline / key change → snackbar, text stays.
+- Delete: dialog → "Delete for me" (hidden on this phone, Undo) or "Delete for everyone" (mine, ≤48 h; becomes "You deleted this message" / "This message was deleted"; chat preview follows if it was the last message).
+- React: tap an emoji (again on mine = remove). Chips under the bubble with counts; tap my chip to remove, tap/long-press others to see who reacted.
+- Info (groups): per member Read / Delivered / Sent with ticks.
+
+## Typing
+- Typing in the input → typing doc pinged at most every 3 s; cleared when the field empties, on send, on leaving the screen or backgrounding. Editing doesn't announce typing.
+- Others' app bar: "typing…" (direct) or "X is typing…" / "X and Y are typing…" / "N people are typing…" (groups) in place of the member count. Stale docs (crash) expire after 7 s.

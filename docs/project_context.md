@@ -1,12 +1,27 @@
 # Project context (source of truth)
 
-Last updated: 2026-12-11.
+Last updated: 2026-12-22.
 
 ## What it is
 
 KrushChat: E2EE chat app, 1:1 and groups (≤32). Flutter + GetX + Firebase (Auth, Firestore, FCM). Version 0.1.0, pre-release. See `architecture.md`, `security.md`.
 
 ## Current state
+
+- **v0.2 step 4, message features**: built on branch `feature/message-features` (from `main` 04c02b3, after PR #5). Uncommitted; the user commits. **Nothing deployed.**
+  - Ticks (per-member delivered/read watermarks in `chats/{id}/receipts/{uid}`), reply (encrypted, swipe or menu), edit ≤15 min (same CEK), delete for me (local) / for everyone ≤48 h (tombstone), encrypted reactions (6 emojis), typing via Firestore `chats/{id}/typing/{uid}`. Group message info sheet. See `architecture.md` → Message features.
+  - Files: `message_body.dart`, `receipts.dart`, `typing_service.dart`, `hidden_messages.dart`, `widgets/chat/*`; changes in `message_crypto`, `encryption_service`, `chat_service`, `notification_service`, `main.dart`, account deletion (app + web), `chatScreen.dart`, rules, indexes.
+  - Checks: `flutter analyze` 0 errors/warnings (10 old infos); `flutter test` 70/70; rules emulator `rules_step4.mjs` 67/67 + step 3 regression `rules_groups.mjs` 69/69 (scratchpad); rules validator OK.
+  - ECC security review: no critical/high. Fixed: forged reply quotes (M), non-emoji reactions (L), reaction cleanup blocking deletion (L), read marked in background. Open: v2 `lastMsg` gap (pre-existing, kept for old builds), metadata without opt-out. See `security.md` 2026-12-20.
+  - Local emulator switch added (debug only): `--dart-define=USE_EMULATOR=true`, `lib/utils/emulator.dart`, seed script `tool/emulator/seed_users.mjs`, Android debug cleartext config. Verified on iPhone 18 Pro sim: EMULATOR ribbon, live session signed out without wipe, Alice signs in, profile + public key written to the emulator only. See `architecture.md` → Local emulator.
+  - iOS sim against live (2026-12-20): long-press sheet, reply bar, swipe-to-reply, delete-for-me dialog OK. Live rules are pre-v3, so sending/ticks/typing/edit/reactions can't be tested there.
+  - **Full end-to-end test on the emulator (2026-12-20)**: two iOS sims (iPhone 18 Pro + "KrushChat Test B"), Alice/Bob/Carol from `tool/emulator/seed_users.mjs`. Passed: onboarding ×3; direct send → Delivered (peer's chat list) → Read (blue badge); "typing…"; swipe-to-reply with quote; edit → "edited" on both sides + chat list preview updated; ❤ reaction shown both sides (own chip outlined); menu hides Edit on others' messages; delete for everyone → tombstones + quote "Message deleted"; group create (3), group tick stays Sent until every member has it, Read only after all read; Info sheet per member (Sent/Delivered/Read); "Bob is typing…" in group; Carol on a new device (no backup) → new key, old messages show the restore hint, Alice's send blocked by the key-change warning until OK, then Carol reads the new message.
+  - Bugs found and fixed in that run (rebuilt + re-verified on the sims): (1) delete for everyone made the message vanish for both people — the tombstone has no `wraps`, so the "sent before I joined" filter hid it; tombstones now skip that check (groups: hidden only if no newer than the last message I have no key for). (2) Same cause: a reply to a deleted message still showed the original text; now "Message deleted". (3) Step 3 bug: group member picker search spun forever in debug builds (`setState` arrow returned a Future → assert). (4) Pre-existing: a second account onboarding in the same app session got no Skip/Next (stale `OnboardingController` kept the last page); the screen now recreates and deletes it.
+  - Group name re-seal after a key change (2026-12-21): `GroupService.staleTitleMembers` (pure, wrap `pk` vs current key) + `resealTitleIfStale` (admin transaction, re-checks with fresh trusted profiles); `chatScreen` triggers it after member keys load and after the admin taps OK on the key-change banner. No rules change (admin `meta`-only update already allowed). Verified on two sims: Carol on a new key saw "Group", still "Group" while Alice's warning was unacknowledged, "Test Squad" right after OK; wraps then matched both current keys. Tests 75/75 (+5), analyze clean (10 old infos).
+  - Read ticks for undecryptable messages (2026-12-22): receipts carry the reader's key `k` and `kr` (read point when that key took over); senders show a message encrypted for another key and newer than `kr` as delivered, not read (bubble tick + group Info sheet). Rules: receipt keys `k` (64 lowercase hex) and `kr` (timestamp ≤ r) allowed, optional. Rules emulator `rules_step4.mjs` 73/73 (+6), step 3 regression 69/69; tests 82/82 (+7); analyze clean (10 old infos). Verified on two sims: m1 read before Carol's key change → Read; m2 sent to her old key, opened on the new key → Delivered (her `r` passed it); m3 after the change → Read.
+  - Release items (2026-12-22): privacy policy updated locally (read receipts, typing status, reactions, edits, delete for everyone / for me, deletion list; summary line; effective 22 Dec 2026; fixed a double comma) and deletion page lists receipts/typing/reactions. Both checked in the Hosting emulator (desktop + 375 px, no console errors). Play checklist: step 4 → declare App activity → Other actions (Google definition checked 2026-12-22). Message metadata decided 2026-12-22: declare Messages → Other in-app messages (see Decisions log). v0.2 deploy runbook in `release.md` (indexes → functions → rules + hosting, then reinstall test devices; smoke test; rollback).
+  - Not done: deploy (needs your go-ahead + Blaze/SMTP prerequisites), the a11y blocker.
+  - Deploy order: superseded 2026-12-22 by `release.md` → v0.2 backend deploy. "App first" doesn't work: live rules are pre-v3, so a v0.2 build can't send until the rules are live, and the app isn't on Play yet (only test devices run old builds).
 
 - **v0.2 step 3, chat model v3 + groups**: built on branch `feature/chat-v3-groups` (from `main` fc12d7d). Uncommitted; the user commits. **Nothing deployed** (rules, functions, hosting).
   - Crypto: `lib/Services/message_crypto.dart` (v3: per-message key + HMAC key commitment, per-member wraps). Unit tests 16/16. All new sends are v3 (direct too); v1/v2 still decrypt.
@@ -90,7 +105,7 @@ Email verification (2026-12-08, branch `feature/email-verification`):
 - `functions/email_verification.js` (sendEmailCode, verifyEmailCode, cleanupUnverifiedAccounts), `firebase.json` functions block, rules `verified()`, `Services/email_verification_service.dart`, `Screens/verify_email_screen.dart`, AuthController gate, root gate in `main.dart`.
 - Privacy policy text updated locally (verification records, Gmail delivery, 7-day deletion, reset emails); not yet deployed.
 - Forgot password: `Screens/forgot_password_sheet.dart` (bottom sheet), `Authentication.sendPasswordReset`, links on the login screen. Auth emulator 9/9, widget tests 5/5 (`test/` created — first tests in the repo). Works on Spark; no deploy needed for the app side.
-- Emulator test scripts are in the session scratchpad only (not in repo).
+- Emulator test scripts were scratchpad-only and are lost (see Pending: Tests).
 
 Key backup (2026-12-08, branch `feature/key-backup`):
 - `Services/key_backup_crypto.dart` (KDFs, seal/open, keyring), `Services/key_backup_service.dart` (doc, enable/restore/update/turn off, status), `EncryptionService` keyring (retired keys, `allowGenerate`, import/export), AuthController `keyRestore` gate, root gate in `main.dart`, `Screens/Backup/` (restore, setup, status, widgets), Profile › Security › Chat backup.
@@ -103,18 +118,23 @@ Security: see `security.md` review log (rules rewrite, private doc split, HKDF+A
 
 - Web deletion page **live** at `https://krushchat-47a67.web.app/delete-account` (deployed 2026-12-08). Support email: `krushchat.support@gmail.com`. Still to do: add the URL in Play Console; test a real sign-in + deletion with a throwaway account.
 - Release signing wired (`android/key.properties` → upload key). You still create the upload key and register SHA fingerprints in Firebase. See `release.md`.
-- v0.2, one branch per step: (1) email verification — built, not deployed; (2) key backup — built, not deployed, needs a manual device test (enable → reinstall → restore; skip → restore later; replace); (3) chat model v3 + groups (cap 32) — built, not deployed, needs a manual multi-account test; (4) message features; (5) group expense tracker. See `prd.md`, `architecture.md`.
+- v0.2, one branch per step: (1) email verification — built, not deployed; (2) key backup — built, not deployed, needs a manual device test (enable → reinstall → restore; skip → restore later; replace); (3) chat model v3 + groups (cap 32) — built, not deployed, needs a manual multi-account test; (4) message features — built, emulator-tested end to end (2026-12-20), not deployed; (5) group expense tracker. See `prd.md`, `architecture.md`.
 - Before launch: App Check (Play Integrity) + `enforceAppCheck` on callables; transactional email provider instead of Gmail SMTP; turn on Email enumeration protection and set the app name / sender name on the password-reset email template (Firebase Console → Authentication).
 - Privacy policy **live** at `https://krushchat-47a67.web.app/privacy` (2026-12-08). Names Krushit Buch as developer; minimum age 16+. In-app link: Profile → About → Privacy Policy (`url_launcher`). Still needed: enter the URL in Play Console. Data safety form still to fill. See `play-store-checklist.md`.
 - Key backup follow-ups: FLAG_SECURE on the recovery-key screen, passphrase NFKC normalisation, stronger passphrase checks (zxcvbn) or native Argon2 with higher params. Safety-number verification.
 - Firebase App Check + API key restrictions.
-- Tests: rules emulator scripts live outside the repo (scratchpad); key backup service flows have no automated test.
+- Tests: rules emulator scripts for steps 3–4 are in `tool/emulator/rules/` (2026-12-22). The step 1 (email verification) and step 2 (key backup) rules scripts were scratchpad-only and are lost; those rules have no repeatable test. Key backup service flows have no automated test.
 - Rename screen files to snake_case (lint).
 - Old docs (`ARCHITECTURE_AND_FILE_STRUCTURE.md`, `FIREBASE_AND_DATABASE_SCHEMA.md`, etc.) are outdated; `architecture.md` wins.
 
+## Blockers (open, fix before release)
+
+- **A11y: group message Info sheet reads each status twice** (found 2026-12-20 emulator test, not fixed). VoiceOver reads "SentSent", "ReadRead". Cause: in `chatScreen.dart` (Info sheet `ListTile.trailing`), `MessageTicks` has its own semantics label and the `Text(MessageTicks.labelFor(state))` next to it repeats it. Fix direction: exclude one from semantics (e.g. `ExcludeSemantics` around the icon) or merge the row into one label ("Bob, Read"). Re-check with VoiceOver after.
+
 ## Known issues
 
-- Groups: an empty group (last member left) stays as an orphan doc; needs a cleanup function. Removed members keep the title as it was when they were removed. Group `unread` increments can't be verified by rules (a member could inflate counters). Group read receipts not built (step 4). New members can't see older messages (by design).
+- Groups: an empty group (last member left) stays as an orphan doc; needs a cleanup function. Removed members keep the title as it was when they were removed. A member whose key changes (new device, no backup) sees "Group" until the admin next opens the group and acknowledges the key change (auto re-seal, 2026-12-21); if the admin never opens it, the name stays hidden for them. Read ticks for messages a recipient can't decrypt: fixed 2026-12-22 (shown as delivered), except two edge cases: a reader who later restores an older key from backup still shows delivered for those messages, and after a second key change messages that were undecryptable under the middle key flip to read (`kr` jumps to the old `r`). Group `unread` increments can't be verified by rules (a member could inflate counters). New members can't see older messages (by design).
+- Step 4: read/delivered watermarks and typing are visible to every chat member (no privacy toggle). "Delete for me" is per device. Reactions in groups I already left stay until the group is gone (account deletion only reaches chats I'm still in for reactions). A deleted message's earlier ciphertext may remain in other devices' offline caches until they sync. Edits keep the same content key, so a removed member who saved the old key can read the edit only if they still had a wrap (edits never add readers). Messages from older builds still carry `status.read`; ticks treat it as read.
 - Old app builds (v2-only) can't read v3 messages. Ship the app before deploying the rules, or accept that old builds show "Encrypted message".
 
 - Legacy plaintext messages (`encrypted: false`) from old builds are still stored in Firestore until the owner runs `functions/scripts/purge_legacy_plaintext.js` against production (built + emulator-tested 2026-12-09; see `security.md`). Privacy policy says only ciphertext is stored, so run it before release. The app no longer displays such messages.
@@ -125,6 +145,7 @@ Security: see `security.md` review log (rules rewrite, private doc split, HKDF+A
 
 ## Decisions log
 
+- 2026-12-22: Play Data safety declares Messages → Other in-app messages (collected, required, app functionality) because message metadata (sender, recipients, timestamps, membership) is plaintext on the server; plus App activity → Other actions for receipts/typing/reactions. Owner decision.
 - 2026-12-08: Avatars inline in Firestore (data URI) because Cloud Storage requires Blaze. Move to Storage when on Blaze.
 - 2026-12-08: E2EE v2 = X25519 + HKDF-SHA256 + AES-256-GCM with AAD; both public keys stored per message. v1 decrypt-only.
 - 2026-12-08: Private account fields moved to `users/{uid}/private/account`; public profile field allow-list in rules.
@@ -149,5 +170,6 @@ Security: see `security.md` review log (rules rewrite, private doc split, HKDF+A
   - TOFU in groups: sending, creating, renaming and adding are blocked while any member's key change is unacknowledged.
   - The group push says "New group message" and never includes the name (it's encrypted).
   - The chat list's "notifications coming soon" header button was replaced by "New group".
+- 2026-12-20: Step 4 decisions: typing indicator on **Firestore** (user's choice; was planned on Realtime Database). Receipts as per-member watermarks (one doc per member per chat) instead of per-message status, so groups don't need N writes per message. Edits reuse the content key (reactions keep working); edit window 15 min, delete-for-everyone 48 h, enforced by rules on server time. Delete for me is local only. Reactions limited to 6 quick emojis, one per person. Tick for "read" = blue badge + shape (not colour alone). Read is only marked while the app is in the foreground.
 - 2026-12-09: FlutterFire packages must move as one release set. Pubspec floors pinned to a matching set (core ^4.15.2, auth ^6.7.1, firestore ^6.10.2, messaging ^16.7.1). Majors (core 5 / auth 7) deferred to a dedicated upgrade branch.
 - 2026-12-08: Key backup = 32-char Crockford recovery key (160 bits, HKDF) by default, or passphrase (Argon2id 19 MiB/t=2, ≥12 chars). Server stores only the AES-GCM-sealed keyring. Device caches the wrapping key to re-seal automatically. Restore offered at sign-in before any new key is created; skip allowed (restore later merges keys).

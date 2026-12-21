@@ -10,11 +10,19 @@ import 'package:krushchat/Screens/Groups/group_info_screen.dart';
 import 'package:krushchat/Services/chat_service.dart';
 import 'package:krushchat/Services/encryption_service.dart';
 import 'package:krushchat/Services/group_service.dart';
+import 'package:krushchat/Services/hidden_messages.dart';
+import 'package:krushchat/Services/message_body.dart';
+import 'package:krushchat/Services/receipts.dart';
+import 'package:krushchat/Services/typing_service.dart';
 import 'package:krushchat/Services/user_service.dart';
 import 'package:krushchat/controllers/auth_controller.dart';
 import 'package:krushchat/theme/app_colors.dart';
 import 'package:krushchat/utils/log.dart';
 import 'package:krushchat/widgets/avatar_image.dart';
+import 'package:krushchat/widgets/chat/message_actions_sheet.dart';
+import 'package:krushchat/widgets/chat/message_ticks.dart';
+import 'package:krushchat/widgets/chat/reaction_chips.dart';
+import 'package:krushchat/widgets/chat/reply_quote.dart';
 import 'package:krushchat/widgets/initials_avatar.dart';
 import 'package:krushchat/widgets/krush_loader.dart';
 import '../models/user_model.dart';
@@ -43,7 +51,7 @@ class ChatScreen extends StatefulWidget {
 }
 
 class _ChatScreenState extends State<ChatScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   final ChatService _chatService = ChatService();
   final TextEditingController _messageController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
@@ -69,6 +77,22 @@ class _ChatScreenState extends State<ChatScreen>
   final Set<String> _profilesRequested = {};
   String _keysCheckedFor = '';
   List<UserModel> _changedMembers = const [];
+  Map<String, dynamic>? _groupData;
+  // Name decrypted here from `meta` (never the list's fallback text).
+  String? _decryptedTitle;
+  // Admin title re-seal: tried at most once per `meta` version.
+  String? _resealTriedFor;
+
+  // Ticks, typing, reply/edit, delete for me (v0.2 step 4).
+  StreamSubscription<Map<String, Receipt>>? _receiptSub;
+  Map<String, Receipt> _receipts = const {};
+  StreamSubscription<Map<String, DateTime>>? _typingSub;
+  Map<String, DateTime> _typingRaw = const {};
+  Timer? _typingTick;
+  Set<String> _hidden = {};
+  Timestamp? _readUpTo;
+  _ReplyDraft? _replyTo;
+  _EditDraft? _editing;
 
   bool get _isGroup => widget.groupId != null;
 
@@ -125,8 +149,24 @@ class _ChatScreenState extends State<ChatScreen>
             logDebug('Peer key listener error (${e.runtimeType})'),
       );
       // Reset my unread counter when the chat is opened.
-      _chatService.markMessagesAsRead(chatId: _chatId, otherUid: peer.uid);
+      _chatService.markMessagesAsRead(chatId: _chatId);
     }
+    WidgetsBinding.instance.addObserver(this);
+    _hidden = HiddenMessages.forChat(_currentUserUid, _chatId);
+    _receiptSub = ReceiptService.instance.watch(_chatId).listen(
+      (r) {
+        if (mounted) setState(() => _receipts = r);
+      },
+      onError: (Object e) =>
+          logDebug('Receipts listener error (${e.runtimeType})'),
+    );
+    _typingSub = TypingService.instance
+        .watch(_chatId, _currentUserUid)
+        .listen(
+          _onTyping,
+          onError: (Object e) =>
+              logDebug('Typing listener error (${e.runtimeType})'),
+        );
     _sendBtnCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 200),
@@ -140,11 +180,64 @@ class _ChatScreenState extends State<ChatScreen>
       if (hasText != _isTyping) {
         setState(() => _isTyping = hasText);
       }
+      // Edits aren't announced as typing.
+      if (_editing != null || _removed) return;
+      if (hasText) {
+        TypingService.instance.ping(_chatId);
+      } else {
+        TypingService.instance.stop(_chatId);
+      }
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      // Rebuild: messages that arrived in the background are read now.
+      if (mounted) setState(() {});
+    } else {
+      TypingService.instance.stop(_chatId);
+    }
+  }
+
+  void _onTyping(Map<String, DateTime> raw) {
+    if (!mounted) return;
+    setState(() => _typingRaw = raw);
+    // Re-check freshness while someone is shown typing (their doc may never
+    // be deleted if their app was killed).
+    _typingTick ??= Timer.periodic(const Duration(seconds: 2), (t) {
+      if (!mounted ||
+          TypingService.activeTypers(_typingRaw, DateTime.now()).isEmpty) {
+        t.cancel();
+        _typingTick = null;
+      }
+      if (mounted) setState(() {});
+    });
+  }
+
+  /// App bar text for whoever is typing, or null.
+  String? get _typingLabel {
+    final active = TypingService.activeTypers(_typingRaw, DateTime.now());
+    final names = [
+      for (final uid in active)
+        if (_isGroup ? _members.contains(uid) : uid == widget.otherUser!.uid)
+          _isGroup
+              ? (_profiles[uid]?.username ?? 'Someone')
+              : widget.otherUser!.username,
+    ];
+    return TypingService.label(names, isGroup: _isGroup);
+  }
+
+  /// Display name of [uid] in this chat ("You" for me).
+  String _nameFor(String? uid) {
+    if (uid == _currentUserUid) return 'You';
+    if (!_isGroup) return widget.otherUser!.username;
+    return _profiles[uid]?.username ?? 'Former member';
   }
 
   Future<void> _onGroupDoc(DocumentSnapshot<Map<String, dynamic>> snap) async {
     final data = snap.data();
+    _groupData = data;
     final members = ChatService.membersOf(data);
     final removed = !snap.exists || !members.contains(_currentUserUid);
     if (mounted) {
@@ -155,7 +248,8 @@ class _ChatScreenState extends State<ChatScreen>
     }
     if (removed) return;
 
-    if (ChatService.unreadFor(data, _currentUserUid) > 0) {
+    if (ChatService.unreadFor(data, _currentUserUid) > 0 &&
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.paused) {
       _chatService.markMessagesAsRead(chatId: _chatId);
     }
 
@@ -164,6 +258,7 @@ class _ChatScreenState extends State<ChatScreen>
     if (iv != _metaIv) {
       _metaIv = iv;
       final title = await GroupService.titleOf(_chatId, data, _currentUserUid);
+      _decryptedTitle = title;
       if (mounted && title != null) setState(() => _groupTitle = title);
     }
 
@@ -171,6 +266,38 @@ class _ChatScreenState extends State<ChatScreen>
     if (key != _keysCheckedFor) {
       _keysCheckedFor = key;
       await _refreshMemberKeys();
+    }
+    await _maybeResealTitle();
+  }
+
+  /// Admin only: a member on a new key (new device, no backup) sees
+  /// "Group" until the name is re-encrypted for that key. Runs in the
+  /// background once every key change here is acknowledged (TOFU holds),
+  /// at most once per `meta` version, so a failure can't loop.
+  Future<void> _maybeResealTitle() async {
+    final data = _groupData;
+    final title = _decryptedTitle;
+    if (data == null ||
+        title == null ||
+        _removed ||
+        _changedMembers.isNotEmpty ||
+        data['admin'] != _currentUserUid) {
+      return;
+    }
+    final meta = data['meta'];
+    final version = meta is Map ? meta['iv'] as String? : null;
+    if (version == null || version == _resealTriedFor) return;
+    final stale = GroupService.staleTitleMembers(data, {
+      for (final uid in _members)
+        if (uid != _currentUserUid && _profiles.containsKey(uid))
+          uid: _profiles[uid]!.publicKey,
+    });
+    if (stale.isEmpty) return;
+    _resealTriedFor = version;
+    try {
+      await GroupService.resealTitleIfStale(_chatId, title);
+    } catch (e) {
+      logDebug('Group title re-seal skipped (${e.runtimeType})');
     }
   }
 
@@ -224,6 +351,11 @@ class _ChatScreenState extends State<ChatScreen>
   void dispose() {
     _peerSub?.cancel();
     _groupSub?.cancel();
+    _receiptSub?.cancel();
+    _typingSub?.cancel();
+    _typingTick?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    TypingService.instance.stop(_chatId);
     _messageController.dispose();
     _scrollController.dispose();
     _focusNode.dispose();
@@ -273,6 +405,7 @@ class _ChatScreenState extends State<ChatScreen>
                       }
                     }
                     setState(() => _changedMembers = const []);
+                    _maybeResealTitle();
                   },
                 ),
               Expanded(child: _buildMessageList(colors)),
@@ -347,6 +480,16 @@ class _ChatScreenState extends State<ChatScreen>
                         ),
                         overflow: TextOverflow.ellipsis,
                       ),
+                      if (_typingLabel != null)
+                        Text(
+                          _typingLabel!,
+                          style: TextStyle(
+                            color: Colors.white.withAlpha(215),
+                            fontSize: 12.sp,
+                            fontStyle: FontStyle.italic,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
                     ],
                   ),
                 ),
@@ -363,9 +506,10 @@ class _ChatScreenState extends State<ChatScreen>
     final title = _groupTitle ?? GroupService.fallbackTitle;
     final subtitle = _removed
         ? 'You\'re not in this group'
-        : _members.isEmpty
-        ? 'Tap for group info'
-        : '${_members.length} members · tap for info';
+        : _typingLabel ??
+              (_members.isEmpty
+                  ? 'Tap for group info'
+                  : '${_members.length} members · tap for info');
     return Container(
       padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 10.h),
       decoration: BoxDecoration(
@@ -506,12 +650,37 @@ class _ChatScreenState extends State<ChatScreen>
         // "Clear chat" is per user: hide messages at or before my clearedAt.
         // Pending local writes have a null timestamp and are always shown.
         // v3 messages with no key for me were sent before I joined: hidden.
-        final docs = (snapshot.data?.docs ?? const []).where((d) {
-          final m = d.data();
+        // Tombstones (deleted for everyone) have no keys left, so in a group
+        // they're hidden only if no newer than the last message I can't
+        // read (no join time is stored); in a direct chat they always show.
+        final all = snapshot.data?.docs ?? const [];
+        _markReadUpTo(all);
+        bool noKeyForMe(Map<String, dynamic> m) {
           final wraps = m['wraps'];
-          if (m['v'] == 3 &&
-              (wraps is! Map || !wraps.containsKey(_currentUserUid))) {
-            return false;
+          return m['v'] == 3 &&
+              m['deleted'] != true &&
+              (wraps is! Map || !wraps.containsKey(_currentUserUid));
+        }
+
+        Timestamp? beforeJoin;
+        if (_isGroup) {
+          for (final d in all) {
+            final m = d.data();
+            final ts = m['timestamp'];
+            if (ts is Timestamp && noKeyForMe(m)) {
+              if (beforeJoin == null || ts.compareTo(beforeJoin) > 0) {
+                beforeJoin = ts;
+              }
+            }
+          }
+        }
+        final docs = all.where((d) {
+          if (_hidden.contains(d.id)) return false;
+          final m = d.data();
+          if (noKeyForMe(m)) return false;
+          if (m['deleted'] == true && beforeJoin != null) {
+            final ts = m['timestamp'];
+            if (ts is Timestamp && ts.compareTo(beforeJoin) <= 0) return false;
           }
           if (clearedAt == null) return true;
           final ts = m['timestamp'] as Timestamp?;
@@ -526,22 +695,11 @@ class _ChatScreenState extends State<ChatScreen>
           _loadSenders(
             docs.map((d) => d.data()['senderId']).whereType<String>(),
           );
-        } else {
-          // Only hit Firestore when there is something to mark as read.
-          final hasUnreadIncoming = docs.any((d) {
-            final m = d.data();
-            return m['senderId'] != _currentUserUid &&
-                (m['status'] as Map?)?['read'] != true;
-          });
-          if (hasUnreadIncoming) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              _chatService.markMessagesAsRead(
-                chatId: _chatId,
-                otherUid: widget.otherUser!.uid,
-              );
-            });
-          }
         }
+        final byId = {for (final d in docs) d.id: d.data()};
+        final members = _isGroup
+            ? _members
+            : [_currentUserUid, widget.otherUser!.uid];
 
         return ListView.builder(
           controller: _scrollController,
@@ -604,13 +762,313 @@ class _ChatScreenState extends State<ChatScreen>
                   showSenderName: showSender,
                   chatId: _chatId,
                   messageId: docs[index].id,
-                  cacheId: docs[index].reference.path,
+                  // The iv changes on every edit: a new cache entry.
+                  cacheId: '${docs[index].reference.path}:${data['iv']}',
+                  tick: isMe
+                      ? Receipts.tickFor(
+                          message: data,
+                          pending: docs[index].metadata.hasPendingWrites,
+                          members: members,
+                          receipts: _receipts,
+                        )
+                      : null,
+                  nameFor: _nameFor,
+                  originalOf: (id) => byId[id],
+                  canInteract: !_removed,
+                  onActions: (result, reactions) => _onMessageActions(
+                    docs[index].id,
+                    data,
+                    result,
+                    reactions,
+                  ),
+                  onReply: (result) =>
+                      _startReply(docs[index].id, data, result),
+                  onRemoveReaction: () => _react(docs[index].id, data, null),
+                  onShowReactions: _showReactions,
                 ),
               ],
             );
           },
         );
       },
+    );
+  }
+
+  /// Advances my read receipt to the newest message from someone else.
+  void _markReadUpTo(List<QueryDocumentSnapshot<Map<String, dynamic>>> all) {
+    Timestamp? newest;
+    for (final d in all) {
+      final m = d.data();
+      final ts = m['timestamp'];
+      if (m['senderId'] == _currentUserUid || ts is! Timestamp) continue;
+      newest = ts;
+      break; // newest first
+    }
+    if (newest == null || _removed) return;
+    // Only while the chat is on screen: no blue ticks from a backgrounded
+    // app that still receives snapshots.
+    final life = WidgetsBinding.instance.lifecycleState;
+    if (life != null && life != AppLifecycleState.resumed) return;
+    if (_readUpTo != null && _readUpTo!.compareTo(newest) >= 0) return;
+    _readUpTo = newest;
+    final upTo = newest;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _chatService.markMessagesAsRead(chatId: _chatId, upTo: upTo);
+    });
+  }
+
+  Future<void> _onMessageActions(
+    String messageId,
+    Map<String, dynamic> data,
+    DecryptResult? result,
+    Map<String, String> reactions,
+  ) async {
+    final colors = Theme.of(context).extension<AppColors>()!;
+    FocusManager.instance.primaryFocus?.unfocus();
+    final deleted = data['deleted'] == true;
+    final readable = !deleted && result != null && result.isOk;
+    final active = !_removed;
+    final isMe = data['senderId'] == _currentUserUid;
+    final choice = await showMessageActions(
+      context,
+      colors: colors,
+      reactions: readable && active && data['v'] == 3
+          ? ChatService.reactionChoices
+          : null,
+      myReaction: reactions[_currentUserUid],
+      canReply: readable && active,
+      canCopy: readable,
+      canEdit: readable && active && ChatService.canEdit(data, _currentUserUid),
+      canInfo: _isGroup && isMe && !deleted && data['timestamp'] != null,
+    );
+    if (choice == null || !mounted) return;
+    switch (choice.action) {
+      case MessageAction.react:
+        await _react(messageId, data, choice.reaction);
+      case MessageAction.reply:
+        _startReply(messageId, data, result!);
+      case MessageAction.copy:
+        await Clipboard.setData(ClipboardData(text: result!.text ?? ''));
+        _toast('Message copied');
+      case MessageAction.edit:
+        _startEdit(messageId, result!.text ?? '');
+      case MessageAction.info:
+        _showInfo(data);
+      case MessageAction.delete:
+        await _delete(messageId, data);
+    }
+  }
+
+  void _toast(String text, {SnackBarAction? action}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(text),
+          behavior: SnackBarBehavior.floating,
+          action: action,
+        ),
+      );
+  }
+
+  String _reason(Object e) => e is ChatSendException
+      ? e.message
+      : 'Check your connection and try again.';
+
+  Future<void> _react(
+    String messageId,
+    Map<String, dynamic> data,
+    String? reaction,
+  ) async {
+    HapticFeedback.selectionClick();
+    try {
+      await _chatService.setReaction(
+        chatId: _chatId,
+        messageId: messageId,
+        data: data,
+        reaction: reaction,
+      );
+    } catch (e) {
+      logDebug('Reaction error (${e.runtimeType})');
+      _toast('Reaction not saved. ${_reason(e)}');
+    }
+  }
+
+  void _startReply(
+    String messageId,
+    Map<String, dynamic> data,
+    DecryptResult result,
+  ) {
+    if (_removed || !result.isOk) return;
+    HapticFeedback.selectionClick();
+    final senderId = data['senderId'] as String? ?? '';
+    setState(() {
+      _editing = null;
+      _replyTo = _ReplyDraft(
+        id: messageId,
+        senderId: senderId,
+        name: _nameFor(senderId),
+        text: MessageBody.quoteOf(result.text ?? ''),
+      );
+    });
+    _focusNode.requestFocus();
+  }
+
+  void _startEdit(String messageId, String text) {
+    TypingService.instance.stop(_chatId);
+    setState(() {
+      _replyTo = null;
+      _editing = _EditDraft(id: messageId, text: text);
+    });
+    _messageController.text = text;
+    _messageController.selection = TextSelection.collapsed(offset: text.length);
+    _focusNode.requestFocus();
+  }
+
+  void _cancelEdit() {
+    setState(() => _editing = null);
+    _messageController.clear();
+  }
+
+  Future<void> _delete(String messageId, Map<String, dynamic> data) async {
+    final colors = Theme.of(context).extension<AppColors>()!;
+    final choice = await confirmDelete(
+      context,
+      colors: colors,
+      canForEveryone:
+          !_removed && ChatService.canDeleteForEveryone(data, _currentUserUid),
+    );
+    if (choice == null || !mounted) return;
+    if (_editing?.id == messageId) _cancelEdit();
+    if (_replyTo?.id == messageId) setState(() => _replyTo = null);
+
+    if (choice == DeleteChoice.forMe) {
+      await HiddenMessages.hide(_currentUserUid, _chatId, messageId);
+      if (!mounted) return;
+      setState(() => _hidden = {..._hidden, messageId});
+      _toast(
+        'Message deleted for you',
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () async {
+            await HiddenMessages.unhide(_currentUserUid, _chatId, messageId);
+            if (mounted) {
+              setState(() => _hidden = {..._hidden}..remove(messageId));
+            }
+          },
+        ),
+      );
+      return;
+    }
+    try {
+      await _chatService.deleteForEveryone(
+        chatId: _chatId,
+        messageId: messageId,
+      );
+    } catch (e) {
+      logDebug('Delete for everyone error (${e.runtimeType})');
+      _toast('Message not deleted. ${_reason(e)}');
+    }
+  }
+
+  /// Per-member delivery and read state of my group message.
+  void _showInfo(Map<String, dynamic> data) {
+    final colors = Theme.of(context).extension<AppColors>()!;
+    final ts = data['timestamp'];
+    if (ts is! Timestamp) return;
+    final recipients = Receipts.recipientsOf(data, _members);
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: colors.surface,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: 0.6.sh),
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(20.w, 0, 20.w, 8.h),
+                child: Text(
+                  'Message info',
+                  style: TextStyle(
+                    fontSize: 16.sp,
+                    fontWeight: FontWeight.w700,
+                    color: colors.textPrimary,
+                  ),
+                ),
+              ),
+              if (recipients.isEmpty)
+                Padding(
+                  padding: EdgeInsets.all(20.r),
+                  child: Text(
+                    'Nobody else in the group can read this message.',
+                    style: TextStyle(color: colors.textSecondary),
+                  ),
+                ),
+              for (final uid in recipients)
+                Builder(
+                  builder: (context) {
+                    // Not "read" if their device couldn't decrypt it.
+                    final state = (_receipts[uid] ?? const Receipt()).stateFor(
+                      ts,
+                      Receipts.wrappedKeyFor(data, uid),
+                    );
+                    return ListTile(
+                      title: Text(
+                        _nameFor(uid),
+                        style: TextStyle(color: colors.textPrimary),
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          MessageTicks(
+                            state: state,
+                            color: colors.textSecondary,
+                          ),
+                          SizedBox(width: 6.w),
+                          Text(
+                            MessageTicks.labelFor(state),
+                            style: TextStyle(color: colors.textSecondary),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Who reacted with what.
+  void _showReactions(Map<String, String> reactions) {
+    final colors = Theme.of(context).extension<AppColors>()!;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: colors.surface,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: 0.6.sh),
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              for (final e in reactions.entries)
+                ListTile(
+                  title: Text(
+                    _nameFor(e.key),
+                    style: TextStyle(color: colors.textPrimary),
+                  ),
+                  trailing: Text(e.value, style: TextStyle(fontSize: 20.sp)),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -702,52 +1160,83 @@ class _ChatScreenState extends State<ChatScreen>
           ),
         ],
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          // Text field
-          Expanded(
-            child: Container(
-              constraints: BoxConstraints(maxHeight: 120.h),
-              decoration: BoxDecoration(
-                color: colors.background,
-                borderRadius: BorderRadius.circular(24.r),
-                border: Border.all(color: colors.textSecondary.withAlpha(40)),
-              ),
-              child: TextField(
-                controller: _messageController,
-                focusNode: _focusNode,
-                maxLines: null,
-                // Keyboard must not learn from private message text.
-                enableIMEPersonalizedLearning: false,
-                inputFormatters: [
-                  LengthLimitingTextInputFormatter(
-                    ChatService.maxMessageLength,
-                  ),
-                ],
-                keyboardType: TextInputType.multiline,
-                textInputAction: TextInputAction.newline,
-                style: TextStyle(fontSize: 14.sp, color: colors.textPrimary),
-                decoration: InputDecoration(
-                  hintText: 'Type a message…',
-                  hintStyle: TextStyle(
-                    color: colors.textSecondary,
-                    fontSize: 14.sp,
-                  ),
-                  border: InputBorder.none,
-                  contentPadding: EdgeInsets.symmetric(
-                    horizontal: 16.w,
-                    vertical: 12.h,
-                  ),
+          if (_replyTo != null)
+            ComposerBanner(
+              icon: Icons.reply_rounded,
+              title: 'Replying to ${_replyTo!.name}',
+              text: _replyTo!.text,
+              closeLabel: 'Cancel reply',
+              colors: colors,
+              onClose: () => setState(() => _replyTo = null),
+            ),
+          if (_editing != null)
+            ComposerBanner(
+              icon: Icons.edit_rounded,
+              title: 'Editing message',
+              text: _editing!.text,
+              closeLabel: 'Cancel edit',
+              colors: colors,
+              onClose: _cancelEdit,
+            ),
+          _buildInputRow(colors),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildInputRow(AppColors colors) {
+    final editing = _editing != null;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        // Text field
+        Expanded(
+          child: Container(
+            constraints: BoxConstraints(maxHeight: 120.h),
+            decoration: BoxDecoration(
+              color: colors.background,
+              borderRadius: BorderRadius.circular(24.r),
+              border: Border.all(color: colors.textSecondary.withAlpha(40)),
+            ),
+            child: TextField(
+              controller: _messageController,
+              focusNode: _focusNode,
+              maxLines: null,
+              // Keyboard must not learn from private message text.
+              enableIMEPersonalizedLearning: false,
+              inputFormatters: [
+                LengthLimitingTextInputFormatter(ChatService.maxMessageLength),
+              ],
+              keyboardType: TextInputType.multiline,
+              textInputAction: TextInputAction.newline,
+              style: TextStyle(fontSize: 14.sp, color: colors.textPrimary),
+              decoration: InputDecoration(
+                hintText: 'Type a message…',
+                hintStyle: TextStyle(
+                  color: colors.textSecondary,
+                  fontSize: 14.sp,
+                ),
+                border: InputBorder.none,
+                contentPadding: EdgeInsets.symmetric(
+                  horizontal: 16.w,
+                  vertical: 12.h,
                 ),
               ),
             ),
           ),
+        ),
 
-          SizedBox(width: 8.w),
+        SizedBox(width: 8.w),
 
-          // Send button
-          ScaleTransition(
+        // Send button
+        Semantics(
+          button: true,
+          label: editing ? 'Save edit' : 'Send message',
+          excludeSemantics: true,
+          child: ScaleTransition(
             scale: _sendBtnScale,
             child: GestureDetector(
               onTapDown: (_) => _sendBtnCtrl.forward(),
@@ -785,39 +1274,74 @@ class _ChatScreenState extends State<ChatScreen>
                       : [],
                 ),
                 child: Icon(
-                  Icons.send_rounded,
+                  editing ? Icons.check_rounded : Icons.send_rounded,
                   color: Colors.white,
                   size: 20.r,
                 ),
               ),
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
   Future<void> _sendMessage() async {
     final text = _messageController.text.trim();
     if (text.isEmpty || _isSending) return;
+    if (_editing != null) return _saveEdit(text);
+    final reply = _replyTo;
     _messageController.clear();
-    await _send(text);
+    setState(() => _replyTo = null);
+    TypingService.instance.stop(_chatId);
+    await _send(text, reply: reply);
+  }
+
+  Future<void> _saveEdit(String text) async {
+    final editing = _editing!;
+    _isSending = true;
+    try {
+      await _chatService.editMessage(
+        chatId: _chatId,
+        messageId: editing.id,
+        content: text,
+      );
+      if (!mounted) return;
+      if (_editing?.id == editing.id) _cancelEdit();
+    } catch (e) {
+      logDebug('Edit error (${e.runtimeType})');
+      _toast('Message not edited. ${_reason(e)}');
+    } finally {
+      _isSending = false;
+    }
   }
 
   /// Sends [text]. On failure the text is put back in the input and the
   /// snackbar's Retry re-sends this exact text (not whatever is typed later).
-  Future<void> _send(String text, {bool isRetry = false}) async {
+  Future<void> _send(
+    String text, {
+    _ReplyDraft? reply,
+    bool isRetry = false,
+  }) async {
     if (_isSending) return;
     HapticFeedback.lightImpact();
     _isSending = true;
+    final ref = reply == null
+        ? null
+        : ReplyRef(id: reply.id, senderId: reply.senderId, quote: reply.text);
 
     try {
       if (_isGroup) {
-        await _chatService.sendGroupMessage(chatId: _chatId, content: text);
+        await _chatService.sendGroupMessage(
+          chatId: _chatId,
+          content: text,
+          replyTo: ref,
+        );
       } else {
         await _chatService.sendDirectMessage(
           receiverId: widget.otherUser!.uid,
           content: text,
+          replyTo: ref,
         );
       }
       // A successful retry: drop the restored copy so it isn't sent twice.
@@ -837,15 +1361,16 @@ class _ChatScreenState extends State<ChatScreen>
       logDebug('Send error (${e.runtimeType})');
       if (!mounted) return;
       // Give the user their text back so nothing is lost.
-      if (_messageController.text.isEmpty) {
+      if (_messageController.text.isEmpty && _editing == null) {
         _messageController.text = text;
         _messageController.selection = TextSelection.collapsed(
           offset: text.length,
         );
+        if (reply != null && _replyTo == null) {
+          setState(() => _replyTo = reply);
+        }
       }
-      final reason = e is ChatSendException
-          ? e.message
-          : 'Check your connection and try again.';
+      final reason = _reason(e);
       // A member's key may have changed since the banner was last checked.
       if (_isGroup) _refreshMemberKeys();
       ScaffoldMessenger.of(context).showSnackBar(
@@ -854,7 +1379,7 @@ class _ChatScreenState extends State<ChatScreen>
           behavior: SnackBarBehavior.floating,
           action: SnackBarAction(
             label: 'Retry',
-            onPressed: () => _send(text, isRetry: true),
+            onPressed: () => _send(text, reply: reply, isRetry: true),
           ),
         ),
       );
@@ -862,6 +1387,27 @@ class _ChatScreenState extends State<ChatScreen>
       _isSending = false;
     }
   }
+}
+
+/// Message being replied to, shown above the input.
+class _ReplyDraft {
+  final String id;
+  final String senderId;
+  final String name;
+  final String text;
+  const _ReplyDraft({
+    required this.id,
+    required this.senderId,
+    required this.name,
+    required this.text,
+  });
+}
+
+/// My message being edited.
+class _EditDraft {
+  final String id;
+  final String text;
+  const _EditDraft({required this.id, required this.text});
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -880,6 +1426,21 @@ class _MessageBubble extends StatefulWidget {
   final String messageId;
   final String cacheId;
 
+  /// Tick for my messages; null for others'.
+  final TickState? tick;
+  final String Function(String? uid) nameFor;
+
+  /// Loaded message by id (to tell whether a quoted original was deleted).
+  final Map<String, dynamic>? Function(String id) originalOf;
+
+  /// False once I've left the group: read-only.
+  final bool canInteract;
+  final void Function(DecryptResult? result, Map<String, String> reactions)
+  onActions;
+  final void Function(DecryptResult result) onReply;
+  final VoidCallback onRemoveReaction;
+  final void Function(Map<String, String> reactions) onShowReactions;
+
   const _MessageBubble({
     super.key,
     required this.data,
@@ -891,6 +1452,14 @@ class _MessageBubble extends StatefulWidget {
     required this.chatId,
     required this.messageId,
     required this.cacheId,
+    required this.tick,
+    required this.nameFor,
+    required this.originalOf,
+    required this.canInteract,
+    required this.onActions,
+    required this.onReply,
+    required this.onRemoveReaction,
+    required this.onShowReactions,
   });
 
   @override
@@ -898,27 +1467,144 @@ class _MessageBubble extends StatefulWidget {
 }
 
 class _MessageBubbleState extends State<_MessageBubble> {
+  static const double _replyAt = 56;
+
   late Future<DecryptResult> _decrypted;
+  DecryptResult? _result;
+  Future<Map<String, String>> _reactions = Future.value(const {});
+  Map<String, String> _reactionsOpen = const {};
+  String _reactionSig = '';
+  double _drag = 0;
+  bool _dragging = false;
+  String? _quoteKey;
+  String? _quoteText;
+
+  bool get _deleted => widget.data['deleted'] == true;
 
   @override
   void initState() {
     super.initState();
     _decrypted = _decrypt();
+    _loadReactions();
+  }
+
+  @override
+  void didUpdateWidget(covariant _MessageBubble old) {
+    super.didUpdateWidget(old);
+    // Edited (new iv) or deleted for everyone: decrypt again.
+    if (old.cacheId != widget.cacheId ||
+        old.data['deleted'] != widget.data['deleted']) {
+      _result = null;
+      _decrypted = _decrypt();
+    }
+    _loadReactions();
   }
 
   Future<DecryptResult> _decrypt() {
     final myUid = FirebaseAuth.instance.currentUser?.uid;
-    if (myUid == null) {
+    if (myUid == null || _deleted) {
       return Future.value(const DecryptResult.fail(DecryptError.failed));
     }
-    return EncryptionService.instance.decryptMessage(
-      data: widget.data,
-      chatId: widget.chatId,
-      myUid: myUid,
-      peerUid: widget.isGroup ? null : widget.sender.uid,
-      messageId: widget.messageId,
-      cacheId: widget.cacheId,
-    );
+    return EncryptionService.instance
+        .decryptMessage(
+          data: widget.data,
+          chatId: widget.chatId,
+          myUid: myUid,
+          peerUid: widget.isGroup ? null : widget.sender.uid,
+          messageId: widget.messageId,
+          cacheId: widget.cacheId,
+        )
+        .then((r) {
+          _result = r;
+          return r;
+        });
+  }
+
+  /// A reply's sender and quote are the replier's claim and can be forged.
+  /// When the original is loaded, show its real sender and its own text.
+  void _resolveQuote(ReplyRef reply, Map<String, dynamic> original) {
+    final key = 'chats/${widget.chatId}/messages/${reply.id}:${original['iv']}';
+    if (_quoteKey == key) return;
+    _quoteKey = key;
+    _quoteText = null;
+    final myUid = FirebaseAuth.instance.currentUser?.uid;
+    if (myUid == null || original['deleted'] == true || original['v'] != 3) {
+      return;
+    }
+    final cached = EncryptionService.instance.cachedResult(key);
+    if (cached != null) {
+      if (cached.text != null) _quoteText = MessageBody.quoteOf(cached.text!);
+      return;
+    }
+    EncryptionService.instance
+        .decryptMessage(
+          data: original,
+          chatId: widget.chatId,
+          myUid: myUid,
+          messageId: reply.id,
+          cacheId: key,
+        )
+        .then((r) {
+          if (!mounted || _quoteKey != key || r.text == null) return;
+          setState(() => _quoteText = MessageBody.quoteOf(r.text!));
+        });
+  }
+
+  /// Re-opens reactions only when they changed (new nonce or uid).
+  void _loadReactions() {
+    final raw = widget.data['reactions'];
+    final sig = _deleted || raw is! Map
+        ? ''
+        : (raw.entries
+                  .map((e) => '${e.key}:${(e.value as Map?)?['n']}')
+                  .toList()
+                ..sort())
+              .join(',');
+    if (sig == _reactionSig) return;
+    _reactionSig = sig;
+    final myUid = FirebaseAuth.instance.currentUser?.uid;
+    if (sig.isEmpty || myUid == null) {
+      _reactions = Future.value(const {});
+      _reactionsOpen = const {};
+      return;
+    }
+    _reactions = EncryptionService.instance
+        .openReactions(
+          data: widget.data,
+          chatId: widget.chatId,
+          messageId: widget.messageId,
+          myUid: myUid,
+        )
+        .then((r) {
+          // Rules can't check the emoji (it's encrypted): show only the
+          // offered set, never arbitrary text or control characters.
+          final shown = {
+            for (final e in r.entries)
+              if (ChatService.reactionChoices.contains(e.value)) e.key: e.value,
+          };
+          _reactionsOpen = shown;
+          return shown;
+        });
+  }
+
+  void _onDragUpdate(DragUpdateDetails d) {
+    final next = (_drag + d.delta.dx).clamp(0.0, 72.0);
+    if (_drag < _replyAt && next >= _replyAt) HapticFeedback.selectionClick();
+    setState(() {
+      _dragging = true;
+      _drag = next;
+    });
+  }
+
+  void _onDragEnd(DragEndDetails _) {
+    final result = _result;
+    if (_drag >= _replyAt && result != null && result.isOk) {
+      widget.onReply(result);
+    }
+    setState(() {
+      _dragging = false;
+      _drag = 0;
+    });
   }
 
   @override
@@ -929,189 +1615,298 @@ class _MessageBubbleState extends State<_MessageBubble> {
     final sender = widget.sender;
     final ts = (data['timestamp'] as Timestamp?) ?? Timestamp.now();
     final timeStr = _formatTime(ts);
-    final bool isEncrypted = data['encrypted'] == true;
+    final bool isEncrypted = data['encrypted'] == true && !_deleted;
+    final edited = data['editedAt'] != null && !_deleted;
+    final metaColor = isMe ? Colors.white.withAlpha(170) : colors.textSecondary;
+    final canSwipe = widget.canInteract && !_deleted;
+
+    final bubble = Container(
+      constraints: BoxConstraints(maxWidth: 280.w),
+      padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 10.h),
+      decoration: BoxDecoration(
+        gradient: isMe
+            ? LinearGradient(
+                colors: [colors.brandTeal, colors.secondary],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              )
+            : null,
+        color: isMe ? null : colors.surface,
+        borderRadius: BorderRadius.only(
+          topLeft: Radius.circular(18.r),
+          topRight: Radius.circular(18.r),
+          bottomLeft: isMe ? Radius.circular(18.r) : Radius.circular(4.r),
+          bottomRight: isMe ? Radius.circular(4.r) : Radius.circular(18.r),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: (isMe ? colors.brandTeal : colors.textSecondary).withAlpha(
+              25,
+            ),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: isMe
+            ? CrossAxisAlignment.end
+            : CrossAxisAlignment.start,
+        children: [
+          if (widget.showSenderName) ...[
+            Text(
+              sender.username,
+              style: TextStyle(
+                color: InitialsAvatar.colorFor(sender.username),
+                fontSize: 12.sp,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            SizedBox(height: 2.h),
+          ],
+          _deleted ? _tombstone(isMe, colors) : _content(isMe, colors),
+          SizedBox(height: 4.h),
+          // Time + status
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isEncrypted) ...[
+                Icon(
+                  Icons.lock_rounded,
+                  size: 10.r,
+                  color: isMe ? metaColor : colors.brandTeal,
+                ),
+                SizedBox(width: 3.w),
+              ],
+              if (edited) ...[
+                Text(
+                  'edited',
+                  style: TextStyle(
+                    color: metaColor,
+                    fontSize: 10.sp,
+                    fontStyle: FontStyle.italic,
+                  ),
+                ),
+                SizedBox(width: 4.w),
+              ],
+              Text(
+                timeStr,
+                style: TextStyle(color: metaColor, fontSize: 10.sp),
+              ),
+              if (widget.tick != null && !_deleted) ...[
+                SizedBox(width: 4.w),
+                MessageTicks(state: widget.tick!, color: metaColor),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+
+    final reactions = FutureBuilder<Map<String, String>>(
+      future: _reactions,
+      initialData: _reactionsOpen,
+      builder: (context, snap) {
+        final r = snap.data ?? const {};
+        if (r.isEmpty || _deleted) return const SizedBox.shrink();
+        return Padding(
+          padding: EdgeInsets.only(top: 4.h),
+          child: ReactionChips(
+            reactions: r,
+            myUid: FirebaseAuth.instance.currentUser?.uid ?? '',
+            colors: colors,
+            onRemoveMine: widget.canInteract
+                ? widget.onRemoveReaction
+                : () => widget.onShowReactions(r),
+            onShowAll: () => widget.onShowReactions(r),
+          ),
+        );
+      },
+    );
+
+    final row = Row(
+      mainAxisAlignment: isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        // Other user avatar (small)
+        if (!isMe) ...[
+          // Groups: avatar only on the first of a run, space otherwise.
+          if (!widget.isGroup || widget.showSenderName)
+            _ChatAvatar(
+              photoUrl: sender.photoUrl,
+              name: sender.username,
+              radius: 14.r,
+            )
+          else
+            SizedBox(width: 28.r),
+          SizedBox(width: 6.w),
+        ],
+        Flexible(
+          child: Column(
+            crossAxisAlignment: isMe
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.start,
+            children: [
+              Semantics(
+                onLongPressHint: 'Message options',
+                child: GestureDetector(
+                  onLongPress: () => widget.onActions(_result, _reactionsOpen),
+                  child: bubble,
+                ),
+              ),
+              reactions,
+            ],
+          ),
+        ),
+        // My avatar (small)
+        if (isMe) ...[SizedBox(width: 6.w), _SelfAvatar(colors: colors)],
+      ],
+    );
 
     return Padding(
       padding: EdgeInsets.symmetric(vertical: 3.h),
-      child: Row(
-        mainAxisAlignment: isMe
-            ? MainAxisAlignment.end
-            : MainAxisAlignment.start,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          // Other user avatar (small)
-          if (!isMe) ...[
-            // Groups: avatar only on the first of a run, space otherwise.
-            if (!widget.isGroup || widget.showSenderName)
-              _ChatAvatar(
-                photoUrl: sender.photoUrl,
-                name: sender.username,
-                radius: 14.r,
-              )
-            else
-              SizedBox(width: 28.r),
-            SizedBox(width: 6.w),
-          ],
-
-          // Bubble
-          Flexible(
-            child: Container(
-              constraints: BoxConstraints(maxWidth: 280.w),
-              padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 10.h),
-              decoration: BoxDecoration(
-                gradient: isMe
-                    ? LinearGradient(
-                        colors: [colors.brandTeal, colors.secondary],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      )
-                    : null,
-                color: isMe ? null : colors.surface,
-                borderRadius: BorderRadius.only(
-                  topLeft: Radius.circular(18.r),
-                  topRight: Radius.circular(18.r),
-                  bottomLeft: isMe
-                      ? Radius.circular(18.r)
-                      : Radius.circular(4.r),
-                  bottomRight: isMe
-                      ? Radius.circular(4.r)
-                      : Radius.circular(18.r),
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: (isMe ? colors.brandTeal : colors.textSecondary)
-                        .withAlpha(25),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: Column(
-                crossAxisAlignment: isMe
-                    ? CrossAxisAlignment.end
-                    : CrossAxisAlignment.start,
+      child: !canSwipe
+          ? row
+          : GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onHorizontalDragUpdate: _onDragUpdate,
+              onHorizontalDragEnd: _onDragEnd,
+              onHorizontalDragCancel: () => setState(() {
+                _dragging = false;
+                _drag = 0;
+              }),
+              child: Stack(
+                alignment: Alignment.centerLeft,
                 children: [
-                  if (widget.showSenderName) ...[
-                    Text(
-                      sender.username,
-                      style: TextStyle(
-                        color: InitialsAvatar.colorFor(sender.username),
-                        fontSize: 12.sp,
-                        fontWeight: FontWeight.w700,
+                  // Swipe-to-reply hint, revealed as the bubble moves.
+                  Opacity(
+                    opacity: (_drag / _replyAt).clamp(0.0, 1.0),
+                    child: Padding(
+                      padding: EdgeInsets.only(left: 4.w),
+                      child: Icon(
+                        Icons.reply_rounded,
+                        color: colors.brandTeal,
+                        size: 22.r,
                       ),
                     ),
-                    SizedBox(height: 2.h),
-                  ],
-                  // Message content
-                  FutureBuilder<DecryptResult>(
-                    future: _decrypted,
-                    initialData: EncryptionService.instance.cachedResult(
-                      widget.cacheId,
-                    ),
-                    builder: (context, snapshot) {
-                      final result = snapshot.data;
-                      final baseColor = isMe
-                          ? Colors.white
-                          : colors.textPrimary;
-                      if (result == null) {
-                        return Text(
-                          'Decrypting…',
-                          style: TextStyle(
-                            color: baseColor.withAlpha(180),
-                            fontSize: 14.sp,
-                            height: 1.4,
-                          ),
-                        );
-                      }
-                      if (!result.isOk) {
-                        // Icon + text, not colour alone.
-                        return Semantics(
-                          label: result.displayText,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.lock_outline_rounded,
-                                size: 14.r,
-                                color: baseColor.withAlpha(200),
-                              ),
-                              SizedBox(width: 6.w),
-                              Flexible(
-                                child: Text(
-                                  result.displayText,
-                                  style: TextStyle(
-                                    color: baseColor.withAlpha(220),
-                                    fontSize: 13.sp,
-                                    fontStyle: FontStyle.italic,
-                                    height: 1.4,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }
-                      return Text(
-                        result.text ?? '',
-                        style: TextStyle(
-                          color: baseColor,
-                          fontSize: 14.sp,
-                          height: 1.4,
-                        ),
-                      );
-                    },
                   ),
-                  SizedBox(height: 4.h),
-                  // Time + status
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (isEncrypted) ...[
-                        Icon(
-                          Icons.lock_rounded,
-                          size: 10.r,
-                          color: isMe
-                              ? Colors.white.withAlpha(170)
-                              : colors.brandTeal,
-                        ),
-                        SizedBox(width: 3.w),
-                      ],
-                      Text(
-                        timeStr,
-                        style: TextStyle(
-                          color: isMe
-                              ? Colors.white.withAlpha(170)
-                              : colors.textSecondary,
-                          fontSize: 10.sp,
-                        ),
-                      ),
-                      // Read receipts are direct-chat only (for now).
-                      if (isMe && !widget.isGroup) ...[
-                        SizedBox(width: 4.w),
-                        Icon(
-                          _statusIcon(data['status']),
-                          size: 13.r,
-                          color: Colors.white.withAlpha(170),
-                        ),
-                      ],
-                    ],
+                  AnimatedContainer(
+                    duration: _dragging
+                        ? Duration.zero
+                        : const Duration(milliseconds: 180),
+                    curve: Curves.easeOut,
+                    transform: Matrix4.translationValues(_drag, 0, 0),
+                    child: row,
                   ),
                 ],
               ),
             ),
-          ),
+    );
+  }
 
-          // My avatar (small)
-          if (isMe) ...[SizedBox(width: 6.w), _SelfAvatar(colors: colors)],
+  Widget _tombstone(bool isMe, AppColors colors) {
+    final color = (isMe ? Colors.white : colors.textPrimary).withAlpha(200);
+    final text = isMe ? 'You deleted this message' : 'This message was deleted';
+    return Semantics(
+      label: text,
+      excludeSemantics: true,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.block_rounded, size: 14.r, color: color),
+          SizedBox(width: 6.w),
+          Flexible(
+            child: Text(
+              text,
+              style: TextStyle(
+                color: color,
+                fontSize: 13.sp,
+                fontStyle: FontStyle.italic,
+                height: 1.4,
+              ),
+            ),
+          ),
         ],
       ),
     );
   }
 
-  IconData _statusIcon(Map? status) {
-    if (status == null) return Icons.check_rounded;
-    if (status['read'] == true) return Icons.done_all_rounded;
-    return Icons.done_rounded;
+  Widget _content(bool isMe, AppColors colors) {
+    return FutureBuilder<DecryptResult>(
+      future: _decrypted,
+      initialData: EncryptionService.instance.cachedResult(widget.cacheId),
+      builder: (context, snapshot) {
+        final result = snapshot.data;
+        if (result != null) _result = result;
+        final baseColor = isMe ? Colors.white : colors.textPrimary;
+        if (result == null) {
+          return Text(
+            'Decrypting…',
+            style: TextStyle(
+              color: baseColor.withAlpha(180),
+              fontSize: 14.sp,
+              height: 1.4,
+            ),
+          );
+        }
+        if (!result.isOk) {
+          // Icon + text, not colour alone.
+          return Semantics(
+            label: result.displayText,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.lock_outline_rounded,
+                  size: 14.r,
+                  color: baseColor.withAlpha(200),
+                ),
+                SizedBox(width: 6.w),
+                Flexible(
+                  child: Text(
+                    result.displayText,
+                    style: TextStyle(
+                      color: baseColor.withAlpha(220),
+                      fontSize: 13.sp,
+                      fontStyle: FontStyle.italic,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+        final reply = result.reply;
+        final original = reply == null ? null : widget.originalOf(reply.id);
+        if (reply != null && original != null) _resolveQuote(reply, original);
+        final realSender = original?['senderId'];
+        return Column(
+          crossAxisAlignment: isMe
+              ? CrossAxisAlignment.end
+              : CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (reply != null)
+              ReplyQuote(
+                // Not loaded: can't be checked, so no name is claimed.
+                name: realSender is String
+                    ? widget.nameFor(realSender)
+                    : 'Earlier message',
+                text: original?['deleted'] == true
+                    ? 'Message deleted'
+                    : (_quoteText ?? reply.quote),
+                onSent: isMe,
+                colors: colors,
+              ),
+            Text(
+              result.text ?? '',
+              style: TextStyle(color: baseColor, fontSize: 14.sp, height: 1.4),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   String _formatTime(Timestamp ts) {
