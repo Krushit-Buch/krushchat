@@ -263,3 +263,49 @@ Open / accepted:
 - Ghost-member risk (server controls `participants`), no forward secrecy, unread inflation by members, the removed member keeps the old title wrap, orphan empty groups, and AAD fields joined with `|` (uids contain no `|`, so no collision was found) — see Encryption above and `project_context.md`.
 - `lastMsg` copies in groups you left keep your (encrypted) preview until the next message; not reachable after leaving.
 
+### 2026-12-20 — Message features (v0.2 step 4)
+Scope: ticks/receipts, reply, edit, delete for me / everyone, reactions, typing; `message_crypto` (CEK reuse, reaction seal), encryption/chat/receipt/typing services, push delivered marking, account deletion (app + web), rules (edit/react/tombstone, receipts, typing, collection-group lists), indexes, chat screen. Checks: `flutter analyze` 0 errors/warnings (10 old infos), `flutter test` 70/70, rules emulator 67/67 (`rules_step4.mjs`) + step 3 regression 69/69, rules validator OK. ECC security-reviewer: no critical/high; all invariants hold (ciphertext only, edits can't add readers or move unread, reactions bound to message + uid, tombstones irreversible, receipts monotonic and own-doc only, no leaks in `chatScreen`).
+
+Fixed:
+- **M: forged reply quotes.** The reply's sender and quote are the replier's claim. The bubble now shows the original's real sender and its own decrypted text when the original is loaded; a reply to a message outside the loaded window shows "Earlier message" instead of a name.
+- **L: reactions could carry any text** (≤32 bytes, encrypted, so rules can't check). Only the six offered emojis are rendered.
+- **L: reaction cleanup could block account deletion** (rule needs a verified email; the direct-chat path rethrew). Now best effort in app and web.
+- **L: read marked while backgrounded.** Read receipts and unread resets only happen with the app in the foreground; typing is cleared on background.
+
+Open / accepted:
+- **M (pre-existing): v2 `lastMsg` in direct chats is unchecked.** A member can write a fake v2 preview that bumps the peer's unread and `lastTimestamp` (and the peer's delivered watermark) without a message. Kept so pre-v3 builds can send; remove the `v == 2` branch of `newMessageWritten` once they're gone.
+- **Metadata:** delivered/read watermarks (server times), typing presence, who reacted (not what), `editedAt`, deleted flags are visible to the server and chat members. No opt-out yet; candidate setting "Send read receipts / typing". Declare in privacy policy before release.
+- **Delete for everyone doesn't retract copies:** quotes inside later replies (≤100 chars, ciphertext), delivered push banners (generic text only), the copier's clipboard (Copy uses the system clipboard; Android may keep history), other devices' offline caches until sync. "Delete for me" is per device; ids in unencrypted GetStorage (ids only, cleared on account deletion, not on sign-out).
+- Reactions in groups already left stay (keyed by uid, ciphertext) after account deletion.
+- Push-based delivered tick uses server time at receipt, so a message sent between push and write can show delivered early (accuracy only).
+- Edits reuse the CEK with a fresh random 96-bit iv; rules don't force a new iv (only the sender could cause reuse, against themselves).
+- Delete-for-everyone fails (user sees an error, can retry) if another message becomes the preview between read and commit.
+- Typing freshness uses device clocks (7 s window, up to 1 min ahead tolerated).
+
+### 2026-12-20 — Local emulator switch (debug)
+- `useEmulator` is `kDebugMode && --dart-define=USE_EMULATOR=true`: compile-time, so a release build can't be pointed at an emulator.
+- Android cleartext is allowed only in `src/debug` and only for `10.0.2.2`, `localhost`, `127.0.0.1`; release stays HTTPS-only.
+- Seed script refuses non-localhost hosts. Its password is a throwaway emulator value, not a secret.
+- Found while testing: switching a device's backend made the saved session look like a deleted account (`user-not-found`), which wipes local E2EE keys. Fixed with `guardBackendSwitch()` (sign out only, clear Firestore cache).
+
+### 2026-12-20 — Step 4 end-to-end emulator test
+- Two sims, three accounts, direct + group, against local emulators only (no production writes).
+- Delete for everyone: the UI now retracts the quote in replies ("Message deleted") when the deleted original is loaded. Before the fix the tombstone was filtered out and replies kept showing the deleted text. The quote is still inside the reply's ciphertext (see "doesn't retract copies" above); only the display changed.
+- Tombstones carry no keys, so the "no wrap for me → sent before I joined" filter skips them; in groups a tombstone is hidden if it's no newer than the last message I have no key for. A tombstone holds no content, so showing one leaks only that a message existed (already visible as a doc).
+- Read receipts are written for messages the device can't decrypt (new key, no backup). Fixed 2026-12-22 (see below).
+- Key-change warning (TOFU) verified: a group send to a member with a new key is blocked until the sender acknowledges it.
+
+### 2026-12-21 — Group name re-seal after a member's key change
+- Problem: a member on a new key (new device, no backup) couldn't read the group name until a rename/add. Fix: the admin's app re-seals the current name when a wrap's recorded `pk` differs from the member's current key.
+- TOFU kept: the screen only tries once its key-change banner is acknowledged, and `resealTitleIfStale` runs `_trustedProfiles`, which refuses any unacknowledged key. So the name is never encrypted to a key the admin hasn't accepted.
+- Only a title decrypted on the chat screen is used, never the list's "Group" fallback, so a re-seal can't overwrite the real name with placeholder text.
+- Same write as a rename: admin-only, `meta` (plus dropping deleted accounts, as rename does). Rules unchanged (`groupAdminEditOk` + `validMeta`). Plaintext stays on device; ciphertext only on the server.
+- No loop: at most one attempt per `meta` version; failures log the exception type only.
+- Residual: needs the admin to open the group. If the admin is gone or never opens it, the member keeps seeing "Group" (no confidentiality impact).
+
+### 2026-12-22 — Read ticks for undecryptable messages
+- Problem: the read watermark covered messages the reader's device couldn't decrypt (encrypted for their old key), so senders saw "Read".
+- Fix: receipts add `k` (reader's current public key, written on read advance) and `kr` (read point when `k` took over). Senders compare `k` with the key each message was wrapped for; mismatch and newer than `kr` → delivered. Pure logic in `Receipt.stateFor`, unit-tested.
+- Data: `k` is the reader's public key, already public in `users/{uid}`. No new personal data; readable by chat members only (existing receipt read rule).
+- Rules: `k` must be 64 lowercase hex, `kr` a timestamp ≤ `r`; both optional so older builds' receipts stay valid. A client can misreport its own `k`/`kr`, but it could already misreport its own read state; no effect on others' data or on encryption.
+- Edge cases (accepted, documented): a later backup restore that brings the old key back as retired still shows delivered for those messages; a second key change moves `kr` to the old `r`, so messages undecryptable under the middle key then show read.

@@ -5,6 +5,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:krushchat/Services/key_backup_crypto.dart';
+import 'package:krushchat/Services/message_body.dart';
 import 'package:krushchat/Services/message_crypto.dart';
 import 'package:krushchat/utils/log.dart';
 
@@ -47,8 +48,11 @@ enum DecryptError {
 class DecryptResult {
   final String? text;
   final DecryptError? error;
-  const DecryptResult.ok(this.text) : error = null;
-  const DecryptResult.fail(this.error) : text = null;
+
+  /// What the message replies to (`f: 1` messages only).
+  final ReplyRef? reply;
+  const DecryptResult.ok(this.text, {this.reply}) : error = null;
+  const DecryptResult.fail(this.error) : text = null, reply = null;
   bool get isOk => error == null;
 
   String get displayText {
@@ -123,6 +127,10 @@ class EncryptionService {
   final Map<String, SecretKey> _keyCache = {};
   final Map<String, String> _legacyPeerKeys = {};
   final Map<String, DecryptResult> _plainCache = {};
+
+  /// Verified content keys of v3 messages (for reactions and edits), by
+  /// `chatId|messageId|iv`. Cleared with everything else on sign-out.
+  final Map<String, List<int>> _contentKeys = {};
 
   String? get myPublicKeyHex => _myPublicKeyHex;
 
@@ -336,6 +344,7 @@ class EncryptionService {
     _keyCache.clear();
     _legacyPeerKeys.clear();
     _plainCache.clear();
+    _contentKeys.clear();
   }
 
   // ── Encryption ────────────────────────────────────────────────────────────
@@ -348,6 +357,7 @@ class EncryptionService {
     required String context,
     required String senderUid,
     required Map<String, String?> recipients,
+    List<int>? contentKey,
   }) async {
     if (_myKeyPair == null || _myUid != senderUid) await initKeyPair(senderUid);
     if (_myKeyPair == null || _myPublicKeyHex == null || _myUid != senderUid) {
@@ -376,6 +386,7 @@ class EncryptionService {
         senderPublicHex: _myPublicKeyHex!,
         recipients: to,
         wrapKeyCache: _keyCache,
+        contentKey: contentKey,
       );
     } on BadRecipientKeyError catch (e) {
       throw E2eeBadRecipientKeyException(e.uid);
@@ -479,6 +490,12 @@ class EncryptionService {
                 myUid,
               )
             : const DecryptResult.fail(DecryptError.failed);
+        if (result.isOk && data['f'] == MessageBody.format) {
+          final body = MessageBody.decode(result.text!);
+          result = body == null
+              ? const DecryptResult.fail(DecryptError.failed)
+              : DecryptResult.ok(body.text, reply: body.reply);
+        }
       } else if (version == 2) {
         final senderId = data['senderId'] as String?;
         final senderKey = data['senderKey'] as String?;
@@ -548,6 +565,80 @@ class EncryptionService {
       case OpenStatus.failed:
         return const DecryptResult.fail(DecryptError.failed);
     }
+  }
+
+  /// The verified content key of v3 message [messageId], or null if this
+  /// device can't open it. Needed to read and add reactions and to re-seal
+  /// an edit with the same key.
+  Future<List<int>?> contentKeyOf({
+    required Map<String, dynamic> data,
+    required String chatId,
+    required String messageId,
+    required String myUid,
+  }) async {
+    if (data['v'] != MessageCrypto.version) return null;
+    final cacheKey = '$chatId|$messageId|${data['iv']}';
+    final cached = _contentKeys[cacheKey];
+    if (cached != null) return cached;
+    if (_myKeyPair == null) await initKeyPair(myUid);
+    if (_myKeyPair == null) return null;
+    final opened = await MessageCrypto.openKey(
+      data: data,
+      context: MessageCrypto.messageContext(chatId, messageId),
+      myUid: myUid,
+      keyFor: (pub) => _keyFor(pub)?.pair,
+      wrapKeyCache: _keyCache,
+    );
+    final key = opened.key;
+    if (key == null) return null;
+    if (_contentKeys.length > 2000) _contentKeys.clear();
+    _contentKeys[cacheKey] = key;
+    return key;
+  }
+
+  /// Decrypts the `reactions` map of a v3 message: uid → reaction. Entries
+  /// that don't open are left out.
+  Future<Map<String, String>> openReactions({
+    required Map<String, dynamic> data,
+    required String chatId,
+    required String messageId,
+    required String myUid,
+  }) async {
+    final raw = data['reactions'];
+    if (raw is! Map || raw.isEmpty) return const {};
+    final cek = await contentKeyOf(
+      data: data,
+      chatId: chatId,
+      messageId: messageId,
+      myUid: myUid,
+    );
+    if (cek == null) return const {};
+    final context = MessageCrypto.messageContext(chatId, messageId);
+    final out = <String, String>{};
+    for (final e in raw.entries) {
+      final uid = e.key;
+      if (uid is! String) continue;
+      final cacheId =
+          'react:$chatId|$messageId|$uid|${(e.value as Map?)?['n']}';
+      final cached = _plainCache[cacheId];
+      String? emoji = cached?.text;
+      if (cached == null) {
+        emoji = await MessageCrypto.openReaction(
+          entry: e.value,
+          cek: cek,
+          context: context,
+          uid: uid,
+        );
+        _remember(
+          cacheId,
+          emoji == null
+              ? const DecryptResult.fail(DecryptError.failed)
+              : DecryptResult.ok(emoji),
+        );
+      }
+      if (emoji != null) out[uid] = emoji;
+    }
+    return out;
   }
 
   void _remember(String cacheId, DecryptResult result) {

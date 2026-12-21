@@ -2,7 +2,9 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:krushchat/Services/encryption_service.dart';
 import 'package:krushchat/Services/group_service.dart';
+import 'package:krushchat/Services/message_body.dart';
 import 'package:krushchat/Services/message_crypto.dart';
+import 'package:krushchat/Services/receipts.dart';
 import 'package:krushchat/Services/user_service.dart';
 import 'package:krushchat/models/user_model.dart';
 import 'package:krushchat/utils/log.dart';
@@ -26,11 +28,26 @@ class ChatSendException implements Exception {
 ///   deletedAt     { uid: ts }   "delete chat" (hidden until a newer message)
 ///
 /// Messages are v3 ([MessageCrypto]): one content key per message, wrapped
-/// for every member. v1/v2 messages stay readable.
+/// for every member. v1/v2 messages stay readable. New messages carry
+/// `f: 1` (body is a [MessageBody]: text + optional reply). Senders can edit
+/// (15 min) and delete for everyone (48 h); members react (encrypted with
+/// the message's content key). Ticks come from [ReceiptService].
 class ChatService {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
   static const int maxMessageLength = 4000;
+  static const Duration editWindow = Duration(minutes: 15);
+  static const Duration deleteForEveryoneWindow = Duration(hours: 48);
+
+  /// Quick reactions offered in the message menu.
+  static const List<String> reactionChoices = [
+    '👍',
+    '❤️',
+    '😂',
+    '😮',
+    '😢',
+    '🙏',
+  ];
   static const Duration _userCacheTtl = Duration(minutes: 5);
 
   final Map<String, (UserModel, DateTime)> _userCache = {};
@@ -90,11 +107,29 @@ class ChatService {
         .orderBy('lastTimestamp', descending: true)
         .snapshots()
         .asyncMap((snap) async {
+          _markDelivered(snap.docs, me);
           final previews = await Future.wait(
             snap.docs.map((doc) => _toPreview(doc, me)),
           );
           return previews.whereType<ChatPreview>().toList();
         });
+  }
+
+  /// New messages from others reached this device: advance my delivery
+  /// watermark to the newest one (cheap: skipped when already sent).
+  void _markDelivered(
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> docs,
+    String me,
+  ) {
+    for (final doc in docs) {
+      final data = doc.data();
+      final last = data['lastMsg'];
+      final ts = data['lastTimestamp'];
+      if (doc.metadata.hasPendingWrites || ts is! Timestamp) continue;
+      if (last is! Map || last['senderId'] == me) continue;
+      if (unreadFor(data, me) == 0) continue;
+      ReceiptService.instance.markDelivered(doc.id, ts);
+    }
   }
 
   Future<ChatPreview?> _toPreview(
@@ -175,6 +210,16 @@ class ChatService {
     String? cacheId;
 
     final lastMsg = chat['lastMsg'];
+    if (lastMsg is Map && lastMsg['deleted'] == true) {
+      final text = lastMsg['senderId'] == me
+          ? 'You deleted this message'
+          : 'This message was deleted';
+      if (!group || lastMsg['senderId'] == me) return text;
+      final sender = lastMsg['senderId'];
+      return sender is String
+          ? '${(await _getUser(sender)).username}: $text'
+          : text;
+    }
     if (lastMsg is Map) {
       msg = Map<String, dynamic>.from(lastMsg);
       cacheId = 'last:$chatId:${msg['iv']}';
@@ -244,15 +289,25 @@ class ChatService {
     return text;
   }
 
+  static String _encodeBody(String text, ReplyRef? reply) {
+    final body = MessageBody(text, reply: reply);
+    if (body.encodedBytes > MessageBody.maxEncodedBytes) {
+      throw const ChatSendException('Message is too long.');
+    }
+    return body.encode();
+  }
+
   /// Encrypts and sends [content] to [receiverId]. Never falls back to
   /// plaintext.
   Future<void> sendDirectMessage({
     required String receiverId,
     required String content,
+    ReplyRef? replyTo,
   }) async {
     final me = _me;
     final text = _validated(content);
     if (text.isEmpty) return;
+    final body = _encodeBody(text, replyTo);
 
     await _ensureKeys(me);
     final chatId = chatIdFor(me, receiverId);
@@ -284,7 +339,7 @@ class ChatService {
 
     final ref = chatRef(chatId);
     final msgRef = ref.collection('messages').doc();
-    final sealed = await _seal(text, chatId, msgRef.id, me, {
+    final sealed = await _seal(body, chatId, msgRef.id, me, {
       receiverId: recipientKey,
     });
 
@@ -292,7 +347,7 @@ class ChatService {
     batch.set(ref, {
       'participants': [me, receiverId]..sort(),
       'lastTimestamp': FieldValue.serverTimestamp(),
-      'lastMsg': {...sealed, 'id': msgRef.id},
+      'lastMsg': _lastMsg(sealed, msgRef.id),
       'unread': {receiverId: FieldValue.increment(1)},
       // Remove legacy preview fields (old builds could store plaintext).
       'lastMessage': FieldValue.delete(),
@@ -308,27 +363,54 @@ class ChatService {
   Future<void> sendGroupMessage({
     required String chatId,
     required String content,
+    ReplyRef? replyTo,
   }) async {
     final me = _me;
     final text = _validated(content);
     if (text.isEmpty) return;
+    final body = _encodeBody(text, replyTo);
 
     await _ensureKeys(me);
-    // Server reads only: a cached member list or profile set could silently
-    // leave a member out of the message. Offline group sends fail instead.
+    final reachable = await _groupRecipients(chatId, me);
+
     final ref = chatRef(chatId);
+    final msgRef = ref.collection('messages').doc();
+    final sealed = await _seal(
+      body,
+      chatId,
+      msgRef.id,
+      me,
+      {for (final u in reachable) u.uid: u.publicKey},
+      names: {for (final u in reachable) u.uid: u.username},
+    );
+
+    final batch = _firestore.batch();
+    batch.set(msgRef, _messageDoc(sealed));
+    batch.update(ref, {
+      'lastTimestamp': FieldValue.serverTimestamp(),
+      'lastMsg': _lastMsg(sealed, msgRef.id),
+      for (final u in reachable) 'unread.${u.uid}': FieldValue.increment(1),
+    });
+    await batch.commit();
+  }
+
+  /// Current members of group [chatId] other than [me] that can be
+  /// encrypted to (account still exists), with acknowledged keys. Server
+  /// reads only: a cached member list or profile set could silently leave
+  /// someone out. [only] narrows the set (an edit may not add readers).
+  Future<List<UserModel>> _groupRecipients(
+    String chatId,
+    String me, {
+    Set<String>? only,
+  }) async {
     DocumentSnapshot<Map<String, dynamic>> chat;
     try {
-      chat = await ref.get(const GetOptions(source: Source.server));
+      chat = await chatRef(chatId).get(const GetOptions(source: Source.server));
     } on FirebaseException catch (e) {
       if (e.code == 'permission-denied') {
         throw const ChatSendException('You\'re no longer in this group.');
       }
-      if (e.code == 'unavailable') {
-        throw const ChatSendException(
-          'You\'re offline. Group messages need a connection.',
-        );
-      }
+      if (e.code == 'unavailable') throw const ChatSendException(_offline);
       rethrow;
     }
     final members = membersOf(chat.data());
@@ -336,15 +418,16 @@ class ChatService {
       throw const ChatSendException('You\'re no longer in this group.');
     }
 
-    final others = members.where((u) => u != me).toList();
+    final others = [
+      for (final u in members)
+        if (u != me && (only == null || only.contains(u))) u,
+    ];
     final Map<String, UserModel> profiles;
     try {
       profiles = await UserService.fetchProfiles(others);
     } on FirebaseException catch (e) {
       if (e.code != 'unavailable') rethrow;
-      throw const ChatSendException(
-        'You\'re offline. Group messages need a connection.',
-      );
+      throw const ChatSendException(_offline);
     }
     // A member without a profile deleted their account; nobody can encrypt
     // to them any more.
@@ -359,26 +442,11 @@ class ChatService {
         'at the top of the chat first.',
       );
     }
-
-    final msgRef = ref.collection('messages').doc();
-    final sealed = await _seal(
-      text,
-      chatId,
-      msgRef.id,
-      me,
-      {for (final u in reachable) u.uid: u.publicKey},
-      names: {for (final u in reachable) u.uid: u.username},
-    );
-
-    final batch = _firestore.batch();
-    batch.set(msgRef, _messageDoc(sealed));
-    batch.update(ref, {
-      'lastTimestamp': FieldValue.serverTimestamp(),
-      'lastMsg': {...sealed, 'id': msgRef.id},
-      for (final u in reachable) 'unread.${u.uid}': FieldValue.increment(1),
-    });
-    await batch.commit();
+    return reachable;
   }
+
+  static const String _offline =
+      'You\'re offline. Group messages need a connection.';
 
   Future<Map<String, dynamic>> _seal(
     String text,
@@ -387,6 +455,7 @@ class ChatService {
     String me,
     Map<String, String?> recipients, {
     Map<String, String> names = const {},
+    List<int>? contentKey,
   }) async {
     try {
       return await EncryptionService.instance.seal(
@@ -394,6 +463,7 @@ class ChatService {
         context: MessageCrypto.messageContext(chatId, messageId),
         senderUid: me,
         recipients: recipients,
+        contentKey: contentKey,
       );
     } on E2eeBadRecipientKeyException catch (e) {
       throw ChatSendException(badKeyMessage(names[e.uid]));
@@ -412,19 +482,25 @@ class ChatService {
 
   static Map<String, dynamic> _messageDoc(Map<String, dynamic> sealed) => {
     ...sealed,
+    'f': MessageBody.format,
     'type': 'text',
     'encrypted': true,
     'timestamp': FieldValue.serverTimestamp(),
-    'status': {'read': false},
   };
 
-  /// Mark incoming messages in [chatId] as read and reset my unread counter.
-  /// Groups only reset the counter (receipts come in v0.2 step 4).
+  static Map<String, dynamic> _lastMsg(
+    Map<String, dynamic> sealed,
+    String messageId,
+  ) => {...sealed, 'id': messageId, 'f': MessageBody.format};
+
+  /// I've seen everything in [chatId] up to [upTo] (the newest message from
+  /// someone else): advance my read receipt and reset my unread counter.
   /// Concurrent calls for the same chat are collapsed into one re-run.
   Future<void> markMessagesAsRead({
     required String chatId,
-    String? otherUid,
+    Timestamp? upTo,
   }) async {
+    if (upTo != null) ReceiptService.instance.markRead(chatId, upTo);
     if (!_markingRead.add(chatId)) {
       _markReadAgain.add(chatId);
       return;
@@ -432,35 +508,17 @@ class ChatService {
     try {
       do {
         _markReadAgain.remove(chatId);
-        await _markReadOnce(chatId, otherUid);
+        await _resetUnread(chatId);
       } while (_markReadAgain.contains(chatId));
     } finally {
       _markingRead.remove(chatId);
     }
   }
 
-  Future<void> _markReadOnce(String chatId, String? otherUid) async {
+  Future<void> _resetUnread(String chatId) async {
     final me = FirebaseAuth.instance.currentUser?.uid;
     if (me == null) return;
     try {
-      if (!isGroupId(chatId) && otherUid != null) {
-        final unread = await chatRef(chatId)
-            .collection('messages')
-            .where('status.read', isEqualTo: false)
-            .where('senderId', isEqualTo: otherUid)
-            .get();
-
-        // Firestore batches are limited to 500 writes.
-        const chunk = 400;
-        for (var i = 0; i < unread.docs.length; i += chunk) {
-          final batch = _firestore.batch();
-          for (final doc in unread.docs.skip(i).take(chunk)) {
-            batch.update(doc.reference, {'status.read': true});
-          }
-          await batch.commit();
-        }
-      }
-
       // update() (not set) so opening a brand-new chat never tries to create
       // the chat document without participants.
       await chatRef(chatId).update({'unread.$me': 0});
@@ -471,6 +529,228 @@ class ChatService {
     } catch (e) {
       logDebug('Mark-as-read error (${e.runtimeType})');
     }
+  }
+
+  // ── Edit, delete, react ───────────────────────────────────────────────────
+
+  /// Whether [data] (a message I may or may not have sent) can still be
+  /// edited by me. Mirrors the rules; the server has the final say.
+  static bool canEdit(Map<String, dynamic> data, String me, {DateTime? now}) =>
+      data['senderId'] == me &&
+      data['v'] == MessageCrypto.version &&
+      data['deleted'] != true &&
+      _within(data['timestamp'], editWindow, now);
+
+  static bool canDeleteForEveryone(
+    Map<String, dynamic> data,
+    String me, {
+    DateTime? now,
+  }) =>
+      data['senderId'] == me &&
+      data['deleted'] != true &&
+      _within(data['timestamp'], deleteForEveryoneWindow, now);
+
+  static bool _within(Object? ts, Duration window, DateTime? now) =>
+      ts is Timestamp &&
+      (now ?? DateTime.now()).difference(ts.toDate()) < window;
+
+  Future<DocumentSnapshot<Map<String, dynamic>>> _serverGet(
+    DocumentReference<Map<String, dynamic>> ref,
+    String offlineText,
+  ) async {
+    try {
+      return await ref.get(const GetOptions(source: Source.server));
+    } on FirebaseException catch (e) {
+      if (e.code == 'unavailable') throw ChatSendException(offlineText);
+      if (e.code == 'permission-denied') {
+        throw const ChatSendException('You\'re no longer in this chat.');
+      }
+      rethrow;
+    }
+  }
+
+  /// Replaces the text of my message [messageId] (within [editWindow]). The
+  /// content key stays the same, so reactions stay readable; the readers
+  /// stay the same or shrink (people who left or deleted their account).
+  Future<void> editMessage({
+    required String chatId,
+    required String messageId,
+    required String content,
+  }) async {
+    final me = _me;
+    final text = _validated(content);
+    if (text.isEmpty) {
+      throw const ChatSendException('A message can\'t be empty.');
+    }
+    await _ensureKeys(me);
+    final msgRef = chatRef(chatId).collection('messages').doc(messageId);
+    final snap = await _serverGet(
+      msgRef,
+      'You\'re offline. Editing needs a connection.',
+    );
+    final data = snap.data();
+    if (data == null || !canEdit(data, me)) {
+      throw const ChatSendException('This message can no longer be edited.');
+    }
+
+    final enc = EncryptionService.instance;
+    final cek = await enc.contentKeyOf(
+      data: data,
+      chatId: chatId,
+      messageId: messageId,
+      myUid: me,
+    );
+    final old = await enc.decryptMessage(
+      data: data,
+      chatId: chatId,
+      myUid: me,
+      messageId: messageId,
+    );
+    if (cek == null || !old.isOk) {
+      throw const ChatSendException('This message can no longer be edited.');
+    }
+    if (old.text == text) return;
+    final body = _encodeBody(text, old.reply);
+
+    final readers = {
+      for (final uid in (data['wraps'] as Map).keys)
+        if (uid is String && uid != me) uid,
+    };
+    final Map<String, String?> recipients;
+    final Map<String, String> names;
+    if (isGroupId(chatId)) {
+      final reachable = await _groupRecipients(chatId, me, only: readers);
+      recipients = {for (final u in reachable) u.uid: u.publicKey};
+      names = {for (final u in reachable) u.uid: u.username};
+    } else {
+      final peer = readers.isEmpty ? null : readers.first;
+      final profile = peer == null
+          ? null
+          : await _serverGet(
+              UserService.publicDoc(peer),
+              'You\'re offline. Editing needs a connection.',
+            );
+      final key = profile?.data()?['publicKey'] as String?;
+      if (peer == null || profile == null || !profile.exists) {
+        throw const ChatSendException('This account no longer exists.');
+      }
+      if (EncryptionService.instance.hasPeerKeyChanged(peer, key)) {
+        throw const ChatSendException(
+          'This contact\'s security key changed. Review the warning at the '
+          'top of the chat first.',
+        );
+      }
+      recipients = {peer: key};
+      names = {peer: profile.data()?['username'] as String? ?? 'Someone'};
+    }
+
+    final sealed = await _seal(
+      body,
+      chatId,
+      messageId,
+      me,
+      recipients,
+      names: names,
+      contentKey: cek,
+    );
+    final chat = await _serverGet(
+      chatRef(chatId),
+      'You\'re offline. Editing needs a connection.',
+    );
+    final batch = _firestore.batch();
+    batch.update(msgRef, {
+      ...sealed,
+      'f': MessageBody.format,
+      'editedAt': FieldValue.serverTimestamp(),
+    });
+    final last = chat.data()?['lastMsg'];
+    if (last is Map && last['id'] == messageId) {
+      batch.update(chatRef(chatId), {'lastMsg': _lastMsg(sealed, messageId)});
+    }
+    await batch.commit();
+  }
+
+  /// Removes the content of my message [messageId] for everyone (within
+  /// [deleteForEveryoneWindow]). A tombstone stays so the gap is explained.
+  Future<void> deleteForEveryone({
+    required String chatId,
+    required String messageId,
+  }) async {
+    final me = _me;
+    final msgRef = chatRef(chatId).collection('messages').doc(messageId);
+    const offline =
+        'You\'re offline. Deleting for everyone needs a connection.';
+    final snap = await _serverGet(msgRef, offline);
+    final data = snap.data();
+    if (data == null || !canDeleteForEveryone(data, me)) {
+      throw const ChatSendException(
+        'This message can no longer be deleted for everyone.',
+      );
+    }
+    final chat = await _serverGet(chatRef(chatId), offline);
+
+    final batch = _firestore.batch();
+    batch.update(msgRef, {
+      for (final k in _contentFields)
+        if (data.containsKey(k)) k: FieldValue.delete(),
+      'deleted': true,
+    });
+    final last = chat.data()?['lastMsg'];
+    if (last is Map && last['id'] == messageId) {
+      batch.update(chatRef(chatId), {
+        'lastMsg': {'senderId': me, 'id': messageId, 'deleted': true},
+      });
+    }
+    await batch.commit();
+  }
+
+  /// Fields that carry message content (removed by delete for everyone).
+  static const List<String> _contentFields = [
+    'content',
+    'iv',
+    'senderKey',
+    'recipientKey',
+    'wraps',
+    'f',
+    'editedAt',
+    'reactions',
+    'status',
+  ];
+
+  /// Sets my reaction on v3 message [messageId] to [reaction], or removes it
+  /// when null. Encrypted with the message's content key.
+  Future<void> setReaction({
+    required String chatId,
+    required String messageId,
+    required Map<String, dynamic> data,
+    String? reaction,
+  }) async {
+    final me = _me;
+    final ref = chatRef(chatId).collection('messages').doc(messageId);
+    if (reaction == null) {
+      await ref.update({
+        FieldPath(['reactions', me]): FieldValue.delete(),
+      });
+      return;
+    }
+    final cek = await EncryptionService.instance.contentKeyOf(
+      data: data,
+      chatId: chatId,
+      messageId: messageId,
+      myUid: me,
+    );
+    if (cek == null) {
+      throw const ChatSendException('You can\'t react to this message.');
+    }
+    final sealed = await MessageCrypto.sealReaction(
+      reaction: reaction,
+      cek: cek,
+      context: MessageCrypto.messageContext(chatId, messageId),
+      uid: me,
+    );
+    await ref.update({
+      FieldPath(['reactions', me]): sealed,
+    });
   }
 
   /// Hide all current messages for me only. Other members keep their copy.

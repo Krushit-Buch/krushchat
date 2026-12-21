@@ -96,6 +96,7 @@ class MessageCrypto {
     required String senderPublicHex,
     required Map<String, String> recipients,
     Map<String, SecretKey>? wrapKeyCache,
+    List<int>? contentKey,
   }) async {
     if (recipients[senderUid] != senderPublicHex) {
       throw ArgumentError('The sender must be a recipient with its own key.');
@@ -107,7 +108,12 @@ class MessageCrypto {
       if (!isValidPublicKey(key)) throw ArgumentError('Invalid public key.');
     }
 
-    final cek = await _aes.newSecretKey();
+    if (contentKey != null && contentKey.length != 32) {
+      throw ArgumentError('Content key must be 32 bytes.');
+    }
+    final cek = contentKey != null
+        ? SecretKey(List<int>.of(contentKey))
+        : await _aes.newSecretKey();
     final cekBytes = await cek.extractBytes();
     final box = await _aes.encrypt(
       utf8.encode(plaintext),
@@ -163,6 +169,44 @@ class MessageCrypto {
     required SimpleKeyPair? Function(String publicHex) keyFor,
     Map<String, SecretKey>? wrapKeyCache,
   }) async {
+    final key = await openKey(
+      data: data,
+      context: context,
+      myUid: myUid,
+      keyFor: keyFor,
+      wrapKeyCache: wrapKeyCache,
+    );
+    final cek = key.key;
+    if (cek == null) return OpenResult(key.status);
+    try {
+      final sealed = _bytes(data['content'] as String);
+      final clear = await _aes.decrypt(
+        SecretBox(
+          sealed.sublist(32, sealed.length - 16),
+          nonce: _bytes(data['iv'] as String),
+          mac: Mac(sealed.sublist(sealed.length - 16)),
+        ),
+        secretKey: SecretKey(cek),
+        aad: _contentAad(context, data['senderId'] as String),
+      );
+      return OpenResult(OpenStatus.ok, utf8.decode(clear));
+    } catch (_) {
+      return const OpenResult(OpenStatus.failed);
+    }
+  }
+
+  /// Unwraps and verifies the content key of a payload for [myUid]: the wrap
+  /// must open and the key must match the content's commitment. Used to open
+  /// content, to re-seal an edit with the same key, and for reactions.
+  /// Never throws.
+  static Future<({OpenStatus status, List<int>? key})> openKey({
+    required Map<String, dynamic> data,
+    required String context,
+    required String myUid,
+    required SimpleKeyPair? Function(String publicHex) keyFor,
+    Map<String, SecretKey>? wrapKeyCache,
+  }) async {
+    const failed = (status: OpenStatus.failed, key: null);
     try {
       final senderId = data['senderId'];
       final senderKey = data['senderKey'];
@@ -180,12 +224,12 @@ class MessageCrypto {
           content.length < minContentHex ||
           !_hexBytes.hasMatch(content) ||
           wraps is! Map) {
-        return const OpenResult(OpenStatus.failed);
+        return failed;
       }
 
       final entry = wraps[myUid];
-      if (entry == null) return const OpenResult(OpenStatus.notForMe);
-      if (entry is! Map) return const OpenResult(OpenStatus.failed);
+      if (entry == null) return (status: OpenStatus.notForMe, key: null);
+      if (entry is! Map) return failed;
       final k = entry['k'];
       final n = entry['n'];
       final pk = entry['pk'];
@@ -195,15 +239,14 @@ class MessageCrypto {
           !_hex24.hasMatch(n) ||
           pk is! String ||
           !isValidPublicKey(pk)) {
-        return const OpenResult(OpenStatus.failed);
+        return failed;
       }
 
       final mine = keyFor(pk);
-      if (mine == null) return const OpenResult(OpenStatus.keyMissing);
+      if (mine == null) return (status: OpenStatus.keyMissing, key: null);
 
       final sealed = _bytes(content);
-      final nonce = _bytes(iv);
-      final digest = await _digest(nonce, sealed);
+      final digest = await _digest(_bytes(iv), sealed);
       final wrapKey = await _wrapKey(mine, pk, senderKey, wrapKeyCache);
       final wrapped = _bytes(k);
       final cekBytes = await _aes.decrypt(
@@ -216,21 +259,77 @@ class MessageCrypto {
         aad: _wrapAad(context, senderId, myUid, digest),
       );
       final commit = await _commit(cekBytes, context);
-      if (!_constantTimeEquals(commit, sealed.sublist(0, 32))) {
-        return const OpenResult(OpenStatus.failed);
+      if (!_constantTimeEquals(commit, sealed.sublist(0, 32))) return failed;
+      return (status: OpenStatus.ok, key: cekBytes);
+    } catch (_) {
+      return failed;
+    }
+  }
+
+  // ── Reactions ─────────────────────────────────────────────────────────────
+
+  /// Longest reaction accepted, in UTF-8 bytes (one emoji with modifiers).
+  static const int maxReactionBytes = 32;
+
+  /// Encrypts [reaction] by [uid] on the message whose content key is [cek].
+  /// Only people who can read the message can read its reactions:
+  ///   key = HKDF-SHA256(CEK, salt "krushchat-v3-react", info context)
+  ///   c   = AES-256-GCM(key, n, reaction, AAD "krushchat-v3-react|{context}|{uid}")
+  /// Returns `{n, c}` (hex).
+  static Future<Map<String, String>> sealReaction({
+    required String reaction,
+    required List<int> cek,
+    required String context,
+    required String uid,
+  }) async {
+    final bytes = utf8.encode(reaction);
+    if (bytes.isEmpty || bytes.length > maxReactionBytes) {
+      throw ArgumentError('Invalid reaction.');
+    }
+    final box = await _aes.encrypt(
+      bytes,
+      secretKey: await _reactionKey(cek, context),
+      aad: _reactionAad(context, uid),
+    );
+    return {
+      'n': _hex(box.nonce),
+      'c': _hex([...box.cipherText, ...box.mac.bytes]),
+    };
+  }
+
+  /// Opens a reaction sealed by [sealReaction] for [uid], or null. Never
+  /// throws.
+  static Future<String?> openReaction({
+    required Object? entry,
+    required List<int> cek,
+    required String context,
+    required String uid,
+  }) async {
+    try {
+      if (entry is! Map) return null;
+      final n = entry['n'];
+      final c = entry['c'];
+      if (n is! String ||
+          !_hex24.hasMatch(n) ||
+          c is! String ||
+          !_hexBytes.hasMatch(c) ||
+          c.length < 34 ||
+          c.length > (maxReactionBytes + 16) * 2) {
+        return null;
       }
+      final sealed = _bytes(c);
       final clear = await _aes.decrypt(
         SecretBox(
-          sealed.sublist(32, sealed.length - 16),
-          nonce: nonce,
+          sealed.sublist(0, sealed.length - 16),
+          nonce: _bytes(n),
           mac: Mac(sealed.sublist(sealed.length - 16)),
         ),
-        secretKey: SecretKey(cekBytes),
-        aad: _contentAad(context, senderId),
+        secretKey: await _reactionKey(cek, context),
+        aad: _reactionAad(context, uid),
       );
-      return OpenResult(OpenStatus.ok, utf8.decode(clear));
+      return utf8.decode(clear);
     } catch (_) {
-      return const OpenResult(OpenStatus.failed);
+      return null;
     }
   }
 
@@ -247,6 +346,16 @@ class MessageCrypto {
   ) => utf8.encode(
     'krushchat-v3-wrap|$context|$senderId|$recipientUid|${_hex(digest)}',
   );
+
+  static Future<SecretKey> _reactionKey(List<int> cek, String context) =>
+      _hkdf.deriveKey(
+        secretKey: SecretKey(List<int>.of(cek)),
+        nonce: utf8.encode('krushchat-v3-react'),
+        info: utf8.encode(context),
+      );
+
+  static List<int> _reactionAad(String context, String uid) =>
+      utf8.encode('krushchat-v3-react|$context|$uid');
 
   static Future<List<int>> _commit(List<int> cek, String context) async =>
       (await _hmac.calculateMac(

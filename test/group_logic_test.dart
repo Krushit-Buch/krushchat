@@ -49,6 +49,66 @@ void main() {
     });
   });
 
+  group('GroupService.staleTitleMembers', () {
+    final oldKey = 'a' * 64;
+    final newKey = 'b' * 64;
+    final aliceKey = 'c' * 64;
+    Map<String, dynamic> doc(Map<String, String> wrapKeys) => {
+      'meta': {
+        'wraps': {
+          for (final e in wrapKeys.entries)
+            e.key: {'k': '00', 'n': '00', 'pk': e.value},
+        },
+      },
+    };
+
+    test('flags a member whose wrap was sealed for an old key', () {
+      final data = doc({'alice': aliceKey, 'carol': oldKey});
+      expect(
+        GroupService.staleTitleMembers(data, {
+          'alice': aliceKey,
+          'carol': newKey,
+        }),
+        ['carol'],
+      );
+    });
+
+    test('nothing stale when every wrap matches the current key', () {
+      final data = doc({'alice': aliceKey, 'carol': newKey});
+      expect(
+        GroupService.staleTitleMembers(data, {
+          'alice': aliceKey,
+          'carol': newKey,
+        }),
+        isEmpty,
+      );
+    });
+
+    test('flags a member with no wrap at all', () {
+      final data = doc({'alice': aliceKey});
+      expect(GroupService.staleTitleMembers(data, {'carol': newKey}), [
+        'carol',
+      ]);
+    });
+
+    test('skips members without a usable key', () {
+      final data = doc({'carol': oldKey});
+      expect(
+        GroupService.staleTitleMembers(data, {'carol': null, 'dan': 'xyz'}),
+        isEmpty,
+      );
+    });
+
+    test('a missing or malformed meta makes every keyed member stale', () {
+      expect(GroupService.staleTitleMembers(null, {'carol': newKey}), [
+        'carol',
+      ]);
+      expect(GroupService.staleTitleMembers({'meta': 'x'}, {'carol': newKey}), [
+        'carol',
+      ]);
+    });
+  });
+
   group('ChatService parsing', () {
     test('isGroupId only matches the g- prefix', () {
       expect(ChatService.isGroupId('g-abcdefghij0123456789'), isTrue);

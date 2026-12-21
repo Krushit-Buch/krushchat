@@ -68,7 +68,10 @@ class _MemberPickerScreenState extends State<MemberPickerScreen> {
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 350), () {
       if (!mounted) return;
-      setState(() => _results = q.isEmpty ? null : _chatService.searchUsers(q));
+      // Block body: an arrow would return the Future, which setState rejects.
+      setState(() {
+        _results = q.isEmpty ? null : _chatService.searchUsers(q);
+      });
     });
   }
 

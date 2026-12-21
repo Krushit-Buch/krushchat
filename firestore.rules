@@ -193,11 +193,53 @@ service cloud.firestore {
       // Copy of the newest message, so the chat list can show a preview. Must
       // name a message by the same sender that exists once this write is done.
       function validLastMsgV3(m, members) {
-        return m.keys().hasOnly(['v', 'senderId', 'senderKey', 'iv', 'content', 'wraps', 'id'])
+        return m.keys().hasOnly(['v', 'senderId', 'senderKey', 'iv', 'content', 'wraps', 'id', 'f'])
+          && (!('f' in m) || m.f == 1)
           && validEnc(m, members, 40000)
           && m.id is string && m.id.matches('^[A-Za-z0-9]{1,40}$')
           && getAfter(/databases/$(database)/documents/chats/$(chatId)/messages/$(m.id))
                .data.senderId == request.auth.uid;
+      }
+
+      // Preview of a message its sender deleted for everyone. Only replaces
+      // the preview of that same message, deleted in this same write.
+      function isTomb(m) {
+        return m is map && m.get('deleted', false) == true;
+      }
+
+      function validLastMsgTomb(m, oldData) {
+        let msg = getAfter(/databases/$(database)/documents/chats/$(chatId)/messages/$(m.id)).data;
+        return m.keys().hasOnly(['senderId', 'id', 'deleted'])
+          && m.deleted == true
+          && m.senderId == request.auth.uid
+          && m.id is string && m.id.matches('^[A-Za-z0-9]{1,40}$')
+          && oldData.get('lastMsg', {}).get('id', '') == m.id
+          && msg.senderId == request.auth.uid
+          && msg.get('deleted', false) == true;
+      }
+
+      // A brand-new message is written in this same request: only then may
+      // others' unread counters and lastTimestamp move (edits, deletions
+      // and old messages can't resurface a chat or fake unread counts).
+      // Gap: a v2 lastMsg (pre-v3 builds, direct chats only) names no
+      // message, so it can't be checked. Remove the v2 branch once those
+      // builds are gone; see security.md.
+      function newMessageWritten(d, oldData) {
+        return 'lastMsg' in d
+          && d.lastMsg != oldData.get('lastMsg', null)
+          && !isTomb(d.lastMsg)
+          && (d.lastMsg.v == 2
+              || getAfter(/databases/$(database)/documents/chats/$(chatId)/messages/$(d.lastMsg.id))
+                   .data.timestamp == request.time);
+      }
+
+      // Members may read and write the chat's subcollections (receipts,
+      // typing). Direct: from the id. Group: current members.
+      function canAccessChat() {
+        return isGroupId()
+          ? (signedIn() && request.auth.uid in
+               get(/databases/$(database)/documents/chats/$(chatId)).data.participants)
+          : isMember();
       }
 
       function validParticipants(d) {
@@ -267,12 +309,11 @@ service cloud.firestore {
       // "fake unread" spam and resurfacing a chat the peer deleted.
       function messageSideEffectsOk(oldData) {
         let d = request.resource.data;
-        let msgChanged = d.get('lastMsg', null) != oldData.get('lastMsg', null);
         let peerUnreadChanged =
           changedKeys('unread', oldData).hasAny(pair().removeAll([request.auth.uid]));
         let tsChanged =
           d.get('lastTimestamp', null) != oldData.get('lastTimestamp', null);
-        return msgChanged || (!peerUnreadChanged && !tsChanged);
+        return newMessageWritten(d, oldData) || (!peerUnreadChanged && !tsChanged);
       }
 
       // Only removes preview fields (account deletion by an account that was
@@ -354,9 +395,11 @@ service cloud.firestore {
                                        'clearedAt', 'deletedAt'])
           && (verified() || groupRemovalOnly())
           && (!msgChanged
-              || (newMsg ? validLastMsgV3(d.lastMsg, o.participants)
-                         : o.lastMsg.senderId == me))
-          && (newMsg || (!unreadKeys.hasAny(o.participants.removeAll([me])) && !tsChanged))
+              || (!newMsg ? o.lastMsg.senderId == me
+                  : isTomb(d.lastMsg) ? validLastMsgTomb(d.lastMsg, o)
+                  : validLastMsgV3(d.lastMsg, o.participants)))
+          && (newMessageWritten(d, o)
+              || (!unreadKeys.hasAny(o.participants.removeAll([me])) && !tsChanged))
           && (!('unread' in d) || d.unread is map)
           && unreadKeys.hasOnly(o.participants)
           && (!(me in unreadKeys) || d.unread[me] == 0)
@@ -416,7 +459,9 @@ service cloud.firestore {
                                            'lastMessageIv', 'lastReadUpdate']))
           && legacyOk()
           && (!('lastMsg' in request.resource.data.diff(resource.data).affectedKeys())
-              || validLastMsg(request.resource.data))
+              || (('lastMsg' in request.resource.data) && isTomb(request.resource.data.lastMsg)
+                  ? validLastMsgTomb(request.resource.data.lastMsg, resource.data)
+                  : validLastMsg(request.resource.data)))
           && validChatState(resource.data))
         || (isGroupMember(resource.data)
             && (groupActivityOk() || groupAdminEditOk() || groupLeaveOk()));
@@ -462,16 +507,79 @@ service cloud.firestore {
 
         // v3: content key wrapped per member. Direct messages must be
         // readable by both people.
+        // `f: 1`: the plaintext is a JSON body (text + optional reply),
+        // lib/Services/message_body.dart. Ticks live in receipts/, not here.
         function validMessageV3(d) {
           return d.keys().hasOnly(['senderId', 'content', 'type', 'encrypted',
                                    'timestamp', 'status', 'iv', 'v',
-                                   'senderKey', 'wraps'])
+                                   'senderKey', 'wraps', 'f'])
             && validEnc(d, members(), 40000)
             && (isGroupId() || d.wraps.keys().hasAll(pair()))
+            && (!('f' in d) || d.f == 1)
             && d.type == 'text'
             && d.encrypted == true
             && d.timestamp == request.time
-            && d.status == {'read': false};
+            && (!('status' in d) || d.status == {'read': false});
+        }
+
+        // Sender edits within 15 minutes: new ciphertext for the same or
+        // fewer readers (nobody gains access to it by an edit).
+        function editOk() {
+          let d = request.resource.data;
+          let o = resource.data;
+          return o.senderId == request.auth.uid
+            && o.v == 3
+            && o.get('deleted', false) == false
+            && request.time < o.timestamp + duration.value(15, 'm')
+            && d.diff(o).affectedKeys().hasOnly(['content', 'iv', 'senderKey',
+                                                 'wraps', 'f', 'editedAt'])
+            && validEnc(d, members(), 40000)
+            && d.wraps.keys().hasOnly(o.wraps.keys())
+            && (isGroupId() || d.wraps.keys().hasAll(pair()))
+            && d.f == 1
+            && d.editedAt == request.time;
+        }
+
+        // A reader sets or removes only their own reaction. Ciphertext under
+        // the message's content key (MessageCrypto.sealReaction).
+        function validReaction(x) {
+          return x is map && x.keys().hasOnly(['n', 'c']) && x.keys().hasAll(['n', 'c'])
+            && x.n is string && x.n.matches('^[0-9a-f]{24}$')
+            && x.c is string && x.c.matches('^[0-9a-f]{34,96}$');
+        }
+
+        function reactOk() {
+          let d = request.resource.data;
+          let o = resource.data;
+          let me = request.auth.uid;
+          let mine = d.get('reactions', {});
+          return o.v == 3
+            && o.get('deleted', false) == false
+            && me in o.wraps
+            && d.diff(o).affectedKeys().hasOnly(['reactions'])
+            && mine is map
+            && mine.diff(o.get('reactions', {})).affectedKeys().hasOnly([me])
+            && (!(me in mine) || validReaction(mine[me]));
+        }
+
+        // Sender removes the content for everyone within 48 hours. A
+        // tombstone ({deleted: true}) stays; nothing else may change.
+        function deleteForAllOk() {
+          let d = request.resource.data;
+          let o = resource.data;
+          let diff = d.diff(o);
+          return o.senderId == request.auth.uid
+            && o.get('deleted', false) == false
+            && request.time < o.timestamp + duration.value(48, 'h')
+            && diff.addedKeys().hasOnly(['deleted'])
+            && diff.changedKeys().size() == 0
+            && diff.removedKeys().hasOnly(['content', 'iv', 'senderKey',
+                                           'recipientKey', 'wraps', 'f',
+                                           'editedAt', 'reactions', 'status'])
+            && d.deleted == true
+            && !('content' in d) && !('iv' in d) && !('wraps' in d)
+            && !('senderKey' in d) && !('recipientKey' in d)
+            && !('reactions' in d);
         }
 
         allow read: if canAccess();
@@ -479,16 +587,55 @@ service cloud.firestore {
           && (validMessageV3(request.resource.data)
               || validMessageV2(request.resource.data));
 
-        // Read receipts (direct chats): only the recipient, only
-        // status.read -> true. Groups get receipts in v0.2 step 4.
-        allow update: if isMember() && verified()
-          && resource.data.senderId != request.auth.uid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
-          && request.resource.data.status == {'read': true};
+        // Ticks are per-member watermarks (receipts/ below), so messages
+        // are never updated for receipts.
+        allow update: if canAccess()
+          && ((verified() && (editOk() || reactOk())) || deleteForAllOk());
 
         // Only the sender may delete their own message (used by account
         // deletion). "Clear chat" stays per user via clearedAt.
         allow delete: if canAccess() && resource.data.senderId == request.auth.uid;
+      }
+
+      // =======================================================================
+      // RECEIPTS: /chats/{chatId}/receipts/{uid}  (lib/Services/receipts.dart)
+      //   u: uid, d: delivered up to (ts), r: read up to (ts, <= d)
+      //   k: reader's public key at the last read advance (optional)
+      //   kr: r when k took over (optional, <= r); senders show messages
+      //       newer than kr encrypted for another key as delivered, not read
+      // Own doc only; watermarks never move backwards or into the future.
+      // =======================================================================
+      match /receipts/{uid} {
+        function validReceipt() {
+          let d = request.resource.data;
+          let old = resource == null ? {} : resource.data;
+          return d.keys().hasOnly(['u', 'd', 'r', 'k', 'kr'])
+            && d.u == uid
+            && (!('k' in d) || (d.k is string && d.k.matches('^[0-9a-f]{64}$')))
+            && (!('kr' in d) || ('r' in d && d.kr is timestamp && d.kr <= d.r))
+            && d.d is timestamp && d.d <= request.time
+            && (!('d' in old) || d.d >= old.d)
+            && (!('r' in d) || (d.r is timestamp && d.r <= d.d))
+            && (!('r' in old) || ('r' in d && d.r >= old.r));
+        }
+
+        allow read: if canAccessChat();
+        allow create, update: if request.auth != null && request.auth.uid == uid
+          && canAccessChat() && validReceipt();
+        allow delete: if request.auth != null && request.auth.uid == uid;
+      }
+
+      // =======================================================================
+      // TYPING: /chats/{chatId}/typing/{uid} = {u, at}  (typing_service.dart)
+      // =======================================================================
+      match /typing/{uid} {
+        allow read: if canAccessChat();
+        allow create, update: if request.auth != null && request.auth.uid == uid
+          && canAccessChat() && verified()
+          && request.resource.data.keys().hasOnly(['u', 'at'])
+          && request.resource.data.u == uid
+          && request.resource.data.at == request.time;
+        allow delete: if request.auth != null && request.auth.uid == uid;
       }
     }
 
@@ -502,6 +649,18 @@ service cloud.firestore {
         && request.query.limit <= 400;
       allow delete: if request.auth != null
         && resource.data.senderId == request.auth.uid;
+    }
+
+    // Same for my receipt and typing docs (they carry `u`).
+    match /{path=**}/receipts/{uid} {
+      allow list: if request.auth != null
+        && resource.data.u == request.auth.uid
+        && request.query.limit <= 400;
+    }
+    match /{path=**}/typing/{uid} {
+      allow list: if request.auth != null
+        && resource.data.u == request.auth.uid
+        && request.query.limit <= 400;
     }
   }
 }

@@ -24,7 +24,12 @@ Services/
   authentication.dart     interactive sign-in/out
   account_deletion_service.dart  re-auth + full account/data deletion
   user_service.dart       public/private profile docs, search, photo
-  chat_service.dart       chat list, send (direct + group), read receipts, clear/delete
+  chat_service.dart       chat list, send (direct + group, reply), edit, delete for everyone,
+                          reactions, unread reset, clear/delete
+  message_body.dart       plaintext envelope {t, r?} for f:1 messages (pure, unit-tested)
+  receipts.dart           tick logic (pure) + ReceiptService (delivered/read watermarks)
+  typing_service.dart     typing doc ping/stop/watch, freshness + label (pure parts tested)
+  hidden_messages.dart    "delete for me" ids (GetStorage, this device only)
   group_service.dart      group create/rename/add/remove/leave, encrypted title
   message_crypto.dart     v3 per-message key + per-member wraps (pure, unit-tested)
   encryption_service.dart E2EE (current + retired keys), v3 seal/open, v1/v2 decrypt
@@ -35,7 +40,10 @@ Screens/                  LoginScren, ChatListScreen, chatScreen (direct + group
                           Groups/ (member picker, new group, group info)
 theme/                    AppColors extension, light/dark themes, ThemeController
 utils/log.dart            debug-only logging
+utils/emulator.dart       debug-only switch to local Firebase emulators
 widgets/                  krush_loader, avatar_image, initials_avatar (+ GroupAvatar)
+  chat/                   message_ticks, message_actions_sheet (+ delete dialog),
+                          reaction_chips, reply_quote (+ ComposerBanner)
 ```
 
 ## Data model
@@ -48,14 +56,20 @@ chats/{uidA_uidB}              participants[2], lastTimestamp, lastMsg{v3 payloa
                                unread{uid:int}, clearedAt{uid:ts}, deletedAt{uid:ts}
 chats/{g-<20 alnum>}           type='group', participants[1..32], admin, meta{v3 payload of {"title"}},
                                createdAt, lastTimestamp, lastMsg?, unread, clearedAt, deletedAt
-chats/{id}/messages/{id}       v=3: senderId, senderKey, iv, content, wraps{uid:{k,n,pk}}
+chats/{id}/messages/{id}       v=3: senderId, senderKey, iv, content, wraps{uid:{k,n,pk}}, f=1 (step 4+)
                                (v=2 old direct: senderId, content, iv, senderKey, recipientKey)
-                               + type='text', encrypted=true, timestamp, status{read}
+                               + type='text', encrypted=true, timestamp
+                               + editedAt? (server time), reactions?{uid:{n,c}}
+                               tombstone (deleted for everyone): senderId, type, encrypted, timestamp,
+                               v, deleted=true (all content fields removed)
+                               status{read} only on messages from builds before step 4
+chats/{id}/receipts/{uid}      u, d (delivered up to, ts), r (read up to, ts ≤ d), k? (reader's public key at last read), kr? (r when k took over, ≤ r)
+chats/{id}/typing/{uid}        u, at (server time); deleted when typing stops
 ```
 
 Direct chat id = the two uids sorted and joined with `_`. Group id = `g-` + 20 alphanumerics (a Firestore auto id).
 
-Indexes (`firestore.indexes.json`): chats `participants` array-contains + `lastTimestamp` desc; messages `status.read` + `senderId`.
+Indexes (`firestore.indexes.json`): chats `participants` array-contains + `lastTimestamp` desc. Field overrides: `messages.senderId`, `receipts.u`, `typing.u` (collection group, for account deletion). The `status.read` + `senderId` composite was removed in step 4 (no longer queried).
 
 ## E2EE scheme
 
@@ -67,7 +81,10 @@ Indexes (`firestore.indexes.json`): chats `participants` array-contains + `lastT
 3. Receive: take `wraps[me]`; no entry → `notForMe` (sent before I joined; hidden). Pick my current or retired private key matching `pk`; none → "keyChanged" (restore backup). Unwrap CEK with the sender's `senderKey`, then decrypt content.
 4. Server sees only ciphertext, public keys, member uids and timing. Push body is generic; group pushes never include the (encrypted) title.
 5. Decrypt-only: v2 (pairwise HKDF key, AAD `chatId|senderId`), v1 (raw X25519, no AAD).
-6. Cost: one X25519 + HKDF per member per message (cached per key pair, 500 entries). Max 32 members → payload ≤ ~32 × 92 bytes of wraps.
+6. Body (`f: 1`, step 4): the sealed plaintext is JSON `{"t": text, "r"?: {"id", "s": senderUid, "q": quote ≤100 chars}}` (`MessageBody`). Reply targets are inside the ciphertext. Messages without `f` hold bare text.
+7. Edit: re-sealed with the **same CEK** (new iv, new wraps, same commitment) so reactions stay readable; readers may only shrink.
+8. Reactions: `reactKey = HKDF-SHA256(CEK, salt "krushchat-v3-react", info context)`; `reactions[uid] = {n, c: AES-GCM(reactKey, n, emoji ≤32 B, AAD "krushchat-v3-react|<context>|<uid>")}`. Only readers of the message can read or add reactions; an entry can't be moved to another user or message.
+9. Cost: one X25519 + HKDF per member per message (cached per key pair, 500 entries). Max 32 members → payload ≤ ~32 × 92 bytes of wraps.
 
 See `security.md` for limitations (TOFU only, backup optional).
 
@@ -77,7 +94,7 @@ See `security.md` for limitations (TOFU only, backup optional).
 - Single device: fresh interactive sign-in writes a new random session id; other devices see a mismatch and sign out. Restored sessions never overwrite the server id.
 - Send (direct): blocked if the peer key changed and wasn't acknowledged. Then one batch = chat doc merge (participants, lastTimestamp, lastMsg, `unread.{peer}` +1, legacy fields deleted) + message create.
 - Send (group): server read of the chat doc (membership) + `UserService.fetchProfiles` (fresh keys, `whereIn` chunks of 20) → blocked if any member's key changed unacknowledged → seal for members with a profile (deleted accounts skipped) → batch: message create + chat `update` (never creates the doc).
-- Read: direct chat marks incoming unread messages read and resets `unread.{me}` only when needed. Groups only reset `unread.{me}` (read receipts deferred to step 4).
+- Read: the open chat (app in foreground only) advances my read watermark to the newest incoming message and resets `unread.{me}`. See Message features.
 - Clear/delete chat: per user via `clearedAt` / `deletedAt`; the other participant is unaffected.
 - Navigation: `main.dart` root is an Obx auth gate (splash / login / onboarding / chat list). On sign-out the auth listener pops to it.
 
@@ -92,6 +109,7 @@ Other docs: `prd.md`, `flow.md`, `design.md`, `security.md`, `play-store-checkli
   - create: admin = creator, 2–32 members incl. creator, all keys valid and acknowledged, title sealed for all members.
   - rename (admin): re-seal title for current members; members whose account is gone are dropped in the same write.
   - add (admin): re-seal title for old + new members (rules require a new `meta` when members are added).
+  - stale title (admin, automatic): each wrap stores the key it was sealed for (`pk`). When the admin opens the group and a member's current key differs (new device, no backup), the admin's app re-seals the same title (`GroupService.resealTitleIfStale`, same write as a rename). Only after every key change is acknowledged, only with a title decrypted on that screen, at most once per `meta` version.
   - remove (admin): participants only. The removed member keeps the old title wrap (sees the title as it was).
   - leave (anyone): remove self; an admin hands the role to the first remaining member. The last one out leaves an empty doc (no cleanup yet).
 - New members get no wraps for older messages → those are hidden for them.
@@ -105,7 +123,7 @@ Blaze plan: yes (budget alert $5). Build order, one branch each:
 1. Email verification code (`feature/email-verification`).
 2. Encryption key backup (`feature/key-backup`) — recovery key (32 chars, 160 bits) or passphrase (≥12 chars); server stores only the encrypted keyring. See Key backup below.
 3. Chat model v3 + groups (cap 32 members). 1:1 becomes a 2-member chat. Messages fan-out encrypted per member with existing X25519 keys. Group title encrypted. Creator = admin.
-4. Message features: ticks (sent/delivered/read), reply, edit (15 min), delete for me / for everyone (48 h), reactions (encrypted), typing (Realtime Database, ≤1 write/3 s).
+4. Message features: ticks (sent/delivered/read), reply, edit (15 min), delete for me / for everyone (48 h), reactions (encrypted), typing (Firestore, ≤1 write/3 s — changed from Realtime Database on 2026-12-20). Built, see below.
 5. Group expense tracker: integer paise, equal or selected-member split, balances, settle-up, encrypted payloads, one currency per group.
 
 ## Email verification (v0.2 step 1)
@@ -140,3 +158,31 @@ Goal: a new phone or reinstall can read old chats, without the server ever being
 - **Status** (Chat backup screen): off / upToDate (backup's public key = this device's, nothing pending) / outdated (update now if the device holds the wrap, else restore or replace) / unsupported (newer format).
 - **Deletion:** in-app deletion, the web page and the unverified-account cleanup delete `private/keyBackup`; in-app also removes retired keys and the wrap from the device. In-app/web deletion put the backup back (fresh `updatedAt`) if a later step fails.
 
+## Message features (v0.2 step 4)
+- **Ticks** (`receipts.dart`): per-member watermarks `chats/{id}/receipts/{uid}` = `{u, d, r}`. Tick for my message at time `ts` over its recipients (wraps keys − me, ∩ current members; v2 direct = the peer): no server timestamp → clock; else sent (1 grey) / delivered (2 grey, every `d ≥ ts`) / read (2 ticks on a blue badge, every `r ≥ ts`; or legacy `status.read`). Groups are "read" only when every recipient has read. Undecryptable messages: a recipient whose receipt key `k` differs from the key the message was wrapped for (v3 `wraps[uid].pk`, v2 `recipientKey`), for a message newer than `kr`, counts as delivered, not read (`Receipt.stateFor`). Receipts without `k` (older builds) use the watermark only. The reader writes `k` on each read advance; on a key change `kr` = the previous `r`.
+  - Delivered written: chat-list stream (incoming `lastMsg` and `unread[me] > 0` → `d = lastTimestamp`); push received in foreground or background (`d = serverTimestamp`).
+  - Read written: chat screen in the foreground → `d = r = newest incoming timestamp` (transaction, never moves back).
+  - Rules: own doc, member, ≤ request.time, monotonic, `r ≤ d`. Per-message `status.read` writes are gone (update rule removed).
+- **Reply**: swipe right (or menu) → quote bar → `ReplyRef` in the encrypted body. Quote is a ≤100-char snapshot; shows "Message deleted" if the loaded original was deleted.
+- **Edit** (`ChatService.editMessage`, sender, v3, ≤15 min, not deleted): server read of the message, CEK from `contentKeyOf`, recipients = old readers ∩ current members (fresh profiles, TOFU). Batch: message update (`content, iv, senderKey, wraps, f, editedAt`) + `lastMsg` when it is this message. Rules `editOk`: wraps ⊆ old wraps, f = 1, `editedAt == request.time`, no unread/lastTimestamp change.
+- **Delete for everyone** (sender, ≤48 h): tombstone (content fields + reactions removed, `deleted: true`); `lastMsg` becomes `{senderId, id, deleted}` if it was this message. Rules `deleteForAllOk` + `validLastMsgTomb` (same message, deleted in this write, no unread/timestamp change).
+- **Delete for me**: message id hidden locally (`hidden_msgs_<uid>_<chatId>`, ≤1000 per chat), Undo snackbar. Not synced.
+- **Reactions**: 👍 ❤️ 😂 😮 😢 🙏, one per person, tap own chip to remove. Rules `reactOk`: v3, not deleted, me in wraps, only `reactions.{me}` changes, `{n: 24 hex, c: 34–96 hex}`.
+- **Typing** (`typing_service.dart`): `chats/{id}/typing/{uid}` = `{u, at: request.time}`, ≤1 write / 3 s while text is non-empty, deleted on clear/send/leave/background. Shown while `at` is < 7 s old (tolerates 1 min of clock skew ahead). Text: "typing…" (direct), "X is typing…", "X and Y are typing…", "N people are typing…".
+- **Side-effect guard**: a chat write may bump others' `unread` or `lastTimestamp` only when it creates a new message in the same write (`newMessageWritten`: `getAfter(message).timestamp == request.time`). Edits, deletes and old message ids can't resurface a chat.
+- **Account deletion** (app + web): per chat, remove my reactions (`reactions.<uid> != null`); collection-group sweeps of my `receipts` and `typing` docs (`u == me`); local hidden ids.
+- Emulator tests: `tool/emulator/rules/rules_step4.mjs` 73/73, step 3 regression `tool/emulator/rules/rules_groups.mjs` 69/69 (in repo since 2026-12-22; plain Node, no deps; exit code 1 on failure).
+
+## Local emulator (debug only)
+- Switch: `--dart-define=USE_EMULATOR=true` on a **debug** build. `useEmulator = kDebugMode && USE_EMULATOR`, so release/profile can never use it. Host: `localhost` (iOS sim), `10.0.2.2` (Android emulator), or `--dart-define=EMULATOR_HOST=<LAN IP>` for a real phone (Android real phones also need that IP added to the debug network config).
+- `connectEmulators()` (main + background FCM handler, right after `Firebase.initializeApp`): Auth 9099, Firestore 8080, Functions 5001 (`asia-south1` instance). Ports match `firebase.json`.
+- `guardBackendSwitch()`: when a device switches live ↔ emulator, the saved session is signed out (no key wipe — otherwise `user-not-found` would look like a deleted account) and the Firestore offline cache is cleared. Backend stored in GetStorage `firebase_backend`.
+- Red "EMULATOR" ribbon on every screen.
+- Android debug builds only (`src/debug`): network security config allows plain HTTP to `10.0.2.2`, `localhost`, `127.0.0.1`. Release manifest unchanged (`usesCleartextTraffic=false`).
+- Test accounts: `node tool/emulator/seed_users.mjs` creates verified alice/bob/carol `@example.test` (localhost only; password in the script). Emulator data is in memory: re-seed after each start.
+- Run:
+  ```
+  firebase emulators:start --only auth,firestore --project krushchat-47a67
+  node tool/emulator/seed_users.mjs
+  flutter run --dart-define=USE_EMULATOR=true
+  ```

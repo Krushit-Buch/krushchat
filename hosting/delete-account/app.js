@@ -32,6 +32,7 @@ import {
   updateDoc,
   runTransaction,
   collectionGroup,
+  FieldPath,
   deleteDoc,
   deleteField,
   setDoc,
@@ -201,6 +202,20 @@ async function deleteChatData(uid) {
     await batch.commit();
     if (rest.size < 400) break;
   }
+
+  // My receipt and typing docs anywhere (also in groups I left).
+  for (const group of ['receipts', 'typing']) {
+    for (;;) {
+      const rest = await getDocs(
+        query(collectionGroup(db, group), where('u', '==', uid), limit(400)),
+      );
+      if (rest.empty) break;
+      const batch = writeBatch(db);
+      rest.docs.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+      if (rest.size < 400) break;
+    }
+  }
 }
 
 async function cleanChat(chat, uid) {
@@ -214,6 +229,23 @@ async function cleanChat(chat, uid) {
     mine.docs.forEach((m) => batch.delete(m.ref));
     await batch.commit();
     if (mine.size < 400) break;
+  }
+  // My (encrypted) reactions on other people's messages. Best effort: the
+  // rule needs a verified email; a failure must not block the deletion.
+  const reactionField = new FieldPath('reactions', uid);
+  try {
+    for (;;) {
+      const reacted = await getDocs(
+        query(collection(chat.ref, 'messages'), where(reactionField, '!=', null), limit(400)),
+      );
+      if (reacted.empty) break;
+      const batch = writeBatch(db);
+      reacted.docs.forEach((m) => batch.update(m.ref, reactionField, deleteField()));
+      await batch.commit();
+      if (reacted.size < 400) break;
+    }
+  } catch (_) {
+    // Left in place; see security.md.
   }
   const data = chat.data();
   const update = {};
