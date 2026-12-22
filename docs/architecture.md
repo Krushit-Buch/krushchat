@@ -36,14 +36,17 @@ Services/
   key_backup_crypto.dart  backup KDFs + seal/open (pure, unit-tested)
   key_backup_service.dart backup doc, enable/restore/update/turn off
   notification_service.dart FCM + local notifications
-Screens/                  LoginScren, ChatListScreen, chatScreen (direct + group), Onboarding/, Profile/, Backup/,
+  push_token_retry.dart   push-token save retry (backoff + on resume)
+Screens/                  login_screen, chat_list_screen, chat_screen (direct + group), Onboarding/, Profile/, Backup/,
                           Groups/ (member picker, new group, group info)
 theme/                    AppColors extension, light/dark themes, ThemeController
 utils/log.dart            debug-only logging
+utils/message_format.dart message formatting: parser, plain-text previews, style toggle, list continuation (pure, unit-tested)
 utils/emulator.dart       debug-only switch to local Firebase emulators
 widgets/                  krush_loader, avatar_image, initials_avatar (+ GroupAvatar)
   chat/                   message_ticks, message_actions_sheet (+ delete dialog),
-                          reaction_chips, reply_quote (+ ComposerBanner)
+                          reaction_chips, reply_quote (+ ComposerBanner),
+                          formatted_text, format_menu
 ```
 
 ## Data model
@@ -111,10 +114,12 @@ Other docs: `prd.md`, `flow.md`, `design.md`, `security.md`, `play-store-checkli
   - add (admin): re-seal title for old + new members (rules require a new `meta` when members are added).
   - stale title (admin, automatic): each wrap stores the key it was sealed for (`pk`). When the admin opens the group and a member's current key differs (new device, no backup), the admin's app re-seals the same title (`GroupService.resealTitleIfStale`, same write as a rename). Only after every key change is acknowledged, only with a title decrypted on that screen, at most once per `meta` version.
   - remove (admin): participants only. The removed member keeps the old title wrap (sees the title as it was).
+  - make admin (admin): `GroupService.makeAdmin` — transaction re-reads the group (still admin, target still a member) after checking the target's profile exists; writes `admin` only. Rules `groupAdminTransferOk`.
   - leave (anyone): remove self; an admin hands the role to the first remaining member. The last one out leaves an empty doc (no cleanup yet).
 - New members get no wraps for older messages → those are hidden for them.
 - Rules (`firestore.rules`, CHATS): group create/update/message paths are separate from direct ones and guarded by `isGroupId()` so no branch can error into another. Message `wraps` keys must be ⊆ current members and include the sender; `lastMsg` must point to an existing message by the same sender (`getAfter`). Emulator: 70 checks (scratchpad `rules_groups.mjs`).
 - Push (`functions/index.js` `onNewMessage`): every member except the sender, body "New group message"; payload `{senderId, chatId}`; tap opens the group if the id matches `^g-[A-Za-z0-9]{20}$`.
+- Empty groups (`functions/group_cleanup.js`, 2026-12-22): `onGroupEmptied` deletes a group (doc + `messages`, `receipts`, `typing`, `ledger`, `ledgerKeys`, `expenses`) when its last member leaves; `sweepEmptyGroups` (daily) catches the rest. Only `g-` ids; re-reads and requires `participants == []` before deleting. Rules unchanged: an empty group is already unreadable and unwritable.
 - Account deletion (app + web): per chat, delete own messages and own `lastMsg`, then leave each group in a transaction (admin handed on). Finally a collection-group sweep (`messages where senderId == me`) deletes messages in groups already left. Rule `/{path=**}/messages`, index override `messages.senderId` (collection group) in `firestore.indexes.json`.
 - Member profiles for encryption are read from the server only (`fetchProfiles`), so an offline cache can never drop a member's wrap. Group sends fail offline.
 
@@ -146,7 +151,7 @@ Goal: a new phone or reinstall can read old chats, without the server ever being
 - **Keyring:** current X25519 private key + up to 30 retired ones (`e2ee_retired_keys_<uid>`, secure storage). Decrypt picks the key whose public key is on the message.
 - **Secret → wrapping key** (`key_backup_crypto.dart`, format v1):
   - Recovery key (default): 32 Crockford base32 symbols (160 bits, `Random.secure`), shown as 8×4. Typing forgives case, spaces, dashes, I/L→1, O→0. `HKDF-SHA256(key, salt 16 B, info "krushchat-keybackup-v1")`.
-  - Passphrase: ≥12 chars, no edge spaces, ≥5 distinct chars, small denylist. Argon2id m=19 MiB, t=2, p=1 (OWASP minimum) on a background isolate; params stored with the blob (bounded on read).
+  - Passphrase: NFKC-normalised (`unorm_dart`); ≥12 chars, no edge spaces, ≥5 distinct chars, zxcvbn (`zxcvbnm`) ≥10^12 estimated guesses with the user's name/email penalised. Argon2id m=19 MiB, t=2, p=1 (OWASP minimum) on a background isolate; params stored with the blob (bounded on read).
   - Known-answer tests pin both KDF outputs (cross-checked with Node `argon2Sync` and a Python RFC 5869 HKDF).
 - **Blob:** AES-256-GCM over JSON `{current, retired}`, AAD `krushchat-keybackup-v1|uid|publicKey` (binds to the account and the current public key). Stored at `users/{uid}/private/keyBackup`.
 - **Rules:** owner read/delete; create/update needs `verified()`, exact field set, hex/length checks, ciphertext ≤ 8192 hex chars, kdf bounds, `updatedAt == request.time`.
@@ -230,6 +235,18 @@ Reads: one snapshot listener on `expenses` while the Expenses screen is open (Fi
 - Snapshot states per entry: readable, deleted (tombstone), **locked** (no key for its epoch on this device yet), **failed** (opened with the key but invalid). Locked entries make balances unknown: screens show "can't show yet" instead of a number, and settle-up suggestions are hidden. Failed entries are excluded with a banner.
 - Heal: on opening Expenses (or Group info), a member re-wraps every epoch for members whose wrap is missing or on an old key, skipping unacknowledged key changes (TOFU). One `lw` wrap per update, as rules require.
 - Deviations from spec: offline detected from snapshot cache metadata (view only); the `bk` writer-key TOFU check is skipped because the commitment already binds the key.
+
+## Key backup tests (2026-12-22)
+- `test/key_backup_service_test.dart` runs `KeyBackupService` against `fake_cloud_firestore` (set via `KeyBackupService.firestoreOverride`), mocked `FlutterSecureStorage` and `GetStorage`; a `Phone` helper swaps storage to simulate several devices.
+
+## Secure screens (2026-12-22)
+- `lib/utils/secure_screen.dart` (`SecureScreenScope`, `HiddenWhileCaptured`) over method channel `krushchat/secure_screen`: Android `MainActivity.kt` toggles FLAG_SECURE; iOS `AppDelegate.swift` (`SecureScreen` class) covers the app-switcher snapshot and reports recording (`captureChanged`) and screenshots (`screenshot`). Used by the backup setup and restore screens.
+- `SecureScreen.copySensitive(text)` → channel method `copySensitive`: Android clip marked `IS_SENSITIVE`; iOS pasteboard `.localOnly` + 60 s `.expirationDate`. Plain `Clipboard.setData` fallback. Used by the recovery-key Copy button.
+
+## App Check (2026-12-22)
+- `lib/utils/app_check.dart` → `activateAppCheck()` in `main.dart` after Firebase init. Release: Play Integrity / DeviceCheck. Debug: debug provider (register its token in Console to reach enforced backends).
+- Callables `sendEmailCode` (enforced + replay protection; the app requests a single-use token) and `verifyEmailCode` (enforced). Switch: `ENFORCE_APP_CHECK` function param, default true; `functions/.env.local` sets false for the emulator.
+- Firestore enforcement: Console toggle, not yet on. Package pinned to `firebase_app_check` ^0.4.9 (0.5.x needs firebase_core 5).
 
 ## Local emulator (debug only)
 - Switch: `--dart-define=USE_EMULATOR=true` on a **debug** build. `useEmulator = kDebugMode && USE_EMULATOR`, so release/profile can never use it. Host: `localhost` (iOS sim), `10.0.2.2` (Android emulator), or `--dart-define=EMULATOR_HOST=<LAN IP>` for a real phone (Android real phones also need that IP added to the debug network config).

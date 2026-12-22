@@ -10,7 +10,7 @@ import 'app_colors.dart';
 ///   )
 ///
 /// Access custom tokens anywhere:
-///   Theme.of(context).extension<AppColors>()!
+///   `Theme.of(context).extension<AppColors>()!`
 abstract class AppTheme {
   // ── Spacing tokens (plain double — shape should not scale) ───────────────────
   static const double spacingXs = 4.0;
@@ -46,7 +46,6 @@ abstract class AppTheme {
           onSecondary: Colors.white,
           onSurface: AppColors.light.textPrimary,
           onError: Colors.white,
-          background: AppColors.light.background,
         ),
         appColors: AppColors.light,
         brightness: Brightness.light,
@@ -65,7 +64,6 @@ abstract class AppTheme {
           onSecondary: const Color(0xFF1C1B1F),
           onSurface: AppColors.dark.textPrimary,
           onError: const Color(0xFF1C1B1F),
-          background: AppColors.dark.background,
         ),
         appColors: AppColors.dark,
         brightness: Brightness.dark,
@@ -84,7 +82,6 @@ abstract class AppTheme {
       colorScheme: colorScheme,
       scaffoldBackgroundColor: appColors.background,
       canvasColor: appColors.background,
-      dialogBackgroundColor: appColors.surface,
       extensions: [appColors],
 
       // ── App Bar ──────────────────────────────────────────────────────────────

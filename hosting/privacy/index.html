@@ -92,6 +92,7 @@
       <ul>
         <li><strong>Push notification token</strong> (Firebase Cloud Messaging), so we can notify you of new messages.</li>
         <li>Google's services process your <strong>IP address</strong> and basic device information when the app connects to them. This is needed to deliver the service and protect it from abuse.</li>
+        <li><strong>App integrity check.</strong> To block fake apps and scripts, the app proves it is the genuine KrushChat on a genuine device before some requests, such as sending a sign-up code. On Android this uses Google Play Integrity (via Firebase App Check), which sends Google Play a device attestation, the app's package name, version and signing certificate, and its Play licence status. On iPhone it uses Apple's DeviceCheck. We receive only a pass/fail result, never your device's identifiers, and we don't use it to track you.</li>
       </ul>
 
       <h3>Stored only on your phone</h3>
@@ -116,6 +117,7 @@
         <li>to let people find you and to show your profile;</li>
         <li>to deliver your encrypted messages, reactions, shared expenses, read receipts and typing status;</li>
         <li>to send new-message notifications;</li>
+        <li>to prevent fraud and abuse, such as fake sign-ups and code-email spam (app integrity check);</li>
         <li>to answer requests you send us.</li>
       </ul>
       <p>We don't use your data for advertising, profiling, or training AI models.</p>
@@ -129,7 +131,7 @@
     <section id="share" aria-labelledby="share-heading">
       <h2 id="share-heading">5. Who we share it with</h2>
       <ul>
-        <li><strong>Google (Firebase)</strong> runs our backend as our service provider. This covers Authentication, Cloud Firestore (database), Cloud Messaging (notifications), Hosting (this website), Cloud Functions and Google Sign-In. Sign-up verification codes are sent from our Gmail account, so Google also processes your email address and the code to deliver that email. Google processes data on our behalf under the <a href="https://firebase.google.com/terms/data-processing-terms" rel="noopener">Firebase data processing terms</a>.</li>
+        <li><strong>Google (Firebase)</strong> runs our backend as our service provider. This covers Authentication, Cloud Firestore (database), Cloud Messaging (notifications), Hosting (this website), Cloud Functions, App Check with Play Integrity (app integrity check) and Google Sign-In. Sign-up verification codes are sent from our Gmail account, so Google also processes your email address and the code to deliver that email. Google processes data on our behalf under the <a href="https://firebase.google.com/terms/data-processing-terms" rel="noopener">Firebase data processing terms</a>.</li>
         <li><strong>Other KrushChat users</strong> see your username, photo and public key. The people you message receive your messages, which only their phone can decrypt.</li>
         <li><strong>Authorities</strong>, only if the law requires it. We can only provide what we hold, and message content is encrypted.</li>
       </ul>
@@ -148,6 +150,7 @@
         <li>All connections use encrypted HTTPS/TLS.</li>
         <li>Database access rules let each user read only their own private data and their own chats.</li>
         <li>The app warns you if a contact's encryption key changes.</li>
+        <li>Our servers accept sign-up code requests only from the genuine app (Firebase App Check).</li>
       </ul>
       <p>No system is perfectly secure. If a breach affects you, we'll tell you as required by law.</p>
       <p>Without Chat backup, your private key exists only on your phone: if you lose it or reinstall the app, older messages can't be decrypted. With Chat backup, you can restore them using your recovery key or passphrase. If you lose that too, nobody, including us, can recover the backup.</p>
@@ -171,7 +174,7 @@
       <h3>What is kept</h3>
       <ul>
         <li>Messages other people sent you stay in their chat history. They are encrypted, so we can't read them.</li>
-        <li>The other person's chat record stays, so their history keeps working. It holds your account ID (a random identifier, not your name or email), unread counts and timestamps. Group records keep their remaining members.</li>
+        <li>The other person's chat record stays, so their history keeps working. It holds your account ID (a random identifier, not your name or email), unread counts and timestamps. Group records keep their remaining members. When the last member leaves a group, the group, its messages and its shared expenses are deleted, usually within minutes and at most within a day.</li>
         <li>Reactions you added in groups you had already left before deleting your account. They are encrypted, so we can't see which emoji.</li>
         <li>Shared expense entries you added or that include you, because they make up the other members' balances. They stay encrypted, linked to your account ID (not your name or email), and the other members see you as a former member.</li>
       </ul>

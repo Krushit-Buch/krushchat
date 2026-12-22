@@ -54,3 +54,6 @@ app.*.map.json
 /functions/.env.local
 /functions/.secret.local
 /functions/*.local
+
+# Local secrets for the Functions emulator (never commit)
+functions/.secret.*

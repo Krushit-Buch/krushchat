@@ -4,11 +4,14 @@ import 'dart:math';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:cryptography/dart.dart';
+import 'package:unorm_dart/unorm_dart.dart' as unorm;
+import 'package:zxcvbnm/languages/en.dart' as zx_en;
+import 'package:zxcvbnm/zxcvbnm.dart';
 
 /// Encrypted key backup, format v1. Pure crypto: no Firebase, no storage.
 ///
 ///   wrapping key = HKDF-SHA256(recovery key, salt)          (recovery key)
-///                = Argon2id(passphrase, salt, m, t, p)       (passphrase)
+///                = Argon2id(NFKC(passphrase), salt, m, t, p) (passphrase)
 ///   blob         = AES-256-GCM(wrapping key, JSON keyring,
 ///                    AAD = "krushchat-keybackup-v1|uid|publicKey")
 ///
@@ -32,11 +35,17 @@ class KdfParams {
   });
 
   /// OWASP minimum for Argon2id (19 MiB, 2 passes, 1 lane).
-  static const passphraseDefault =
-      KdfParams(memoryKib: 19456, iterations: 2, parallelism: 1);
+  static const passphraseDefault = KdfParams(
+    memoryKib: 19456,
+    iterations: 2,
+    parallelism: 1,
+  );
 
-  Map<String, dynamic> toMap() =>
-      {'m': memoryKib, 't': iterations, 'p': parallelism};
+  Map<String, dynamic> toMap() => {
+    'm': memoryKib,
+    't': iterations,
+    'p': parallelism,
+  };
 
   static KdfParams? fromMap(Object? raw) {
     if (raw is! Map) return null;
@@ -58,7 +67,7 @@ class Keyring {
   final List<String> retired;
 
   Keyring({required this.current, List<String> retired = const []})
-      : retired = _dedupe(current, retired);
+    : retired = _dedupe(current, retired);
 
   static List<String> _dedupe(String current, List<String> keys) {
     final out = <String>[];
@@ -66,9 +75,7 @@ class Keyring {
       if (k != current && !out.contains(k)) out.add(k);
     }
     // Keep the newest (last added) when over the cap.
-    return out.length > maxRetired
-        ? out.sublist(out.length - maxRetired)
-        : out;
+    return out.length > maxRetired ? out.sublist(out.length - maxRetired) : out;
   }
 
   /// All private keys, current first.
@@ -116,14 +123,14 @@ class KeyBackupBlob {
   });
 
   Map<String, dynamic> toFirestore() => {
-        'v': formatVersion,
-        'method': method.name,
-        'salt': salt,
-        if (kdf != null) 'kdf': kdf!.toMap(),
-        'nonce': nonce,
-        'ciphertext': ciphertext,
-        'publicKey': publicKey,
-      };
+    'v': formatVersion,
+    'method': method.name,
+    'salt': salt,
+    if (kdf != null) 'kdf': kdf!.toMap(),
+    'nonce': nonce,
+    'ciphertext': ciphertext,
+    'publicKey': publicKey,
+  };
 
   /// Null if [d] is missing or not a valid v1 backup.
   static KeyBackupBlob? fromFirestore(Map<String, dynamic>? d) {
@@ -134,10 +141,17 @@ class KeyBackupBlob {
     final salt = d['salt'], nonce = d['nonce'];
     final ct = d['ciphertext'], pub = d['publicKey'];
     if (method == null ||
-        salt is! String || salt.length != 32 || !_hex.hasMatch(salt) ||
-        nonce is! String || nonce.length != 24 || !_hex.hasMatch(nonce) ||
-        ct is! String || ct.length < 32 || !_hex.hasMatch(ct) ||
-        pub is! String || !Keyring._hex64.hasMatch(pub)) {
+        salt is! String ||
+        salt.length != 32 ||
+        !_hex.hasMatch(salt) ||
+        nonce is! String ||
+        nonce.length != 24 ||
+        !_hex.hasMatch(nonce) ||
+        ct is! String ||
+        ct.length < 32 ||
+        !_hex.hasMatch(ct) ||
+        pub is! String ||
+        !Keyring._hex64.hasMatch(pub)) {
       return null;
     }
     final kdf = KdfParams.fromMap(d['kdf']);
@@ -204,23 +218,49 @@ class KeyBackupCrypto {
 
   // ── Passphrase ───────────────────────────────────────────────────────────
 
-  static const _common = {
-    'password1234', 'password12345', 'password123456', '123456789012',
-    '1234567890123', 'qwertyuiopas', 'qwerty123456', 'iloveyou1234',
-    'krushchat123', 'krushchat1234', 'passwordpassword', 'abcdefghijkl',
-  };
+  /// Minimum estimated guesses (log10) for a passphrase. The backup sits on
+  /// the server, so the threat is offline cracking (Argon2id slows each
+  /// guess, it doesn't stop it). 10^12 ≈ a random 12-character password;
+  /// three or four unrelated words clear it easily.
+  static const minGuessesLog10 = 12.0;
+
+  static Zxcvbnm? _zxcvbnm;
+
+  /// Canonical form of a passphrase: Unicode NFKC, so the same text typed on
+  /// different keyboards (composed vs decomposed accents, full-width forms)
+  /// gives the same bytes. Applied before Argon2id and before checks.
+  static String normalizePassphrase(String p) => unorm.nfkc(p);
 
   /// A message saying what's wrong with [p], or null if it's acceptable.
-  static String? passphraseProblem(String p) {
-    if (p.runes.length < minPassphraseLength) {
+  /// [userInputs] (email, username) count as easy to guess. Takes ~20 ms;
+  /// call it on submit, not on every keystroke.
+  static String? passphraseProblem(
+    String p, {
+    List<String> userInputs = const [],
+  }) {
+    final n = normalizePassphrase(p);
+    if (n.runes.length < minPassphraseLength) {
       return 'Use at least $minPassphraseLength characters.';
     }
-    if (p.trim() != p) return 'Remove spaces at the start or end.';
-    if (p.runes.toSet().length < 5) {
+    if (n.trim() != n) return 'Remove spaces at the start or end.';
+    if (n.runes.toSet().length < 5) {
       return 'Use more different characters.';
     }
-    if (_common.contains(p.toLowerCase())) {
-      return 'This passphrase is too common. Choose another.';
+    final z = _zxcvbnm ??= Zxcvbnm(dictionaries: zx_en.dictionaries);
+    final result = z(n, [
+      'krushchat',
+      'krush',
+      'chat',
+      'backup',
+      ...userInputs,
+    ]);
+    if (result.guessesLog10 < minGuessesLog10) {
+      final hint = result.feedback.warning;
+      return [
+        'Too easy to guess.',
+        if (hint != null && hint.isNotEmpty) hint,
+        'Add another unrelated word or two.',
+      ].join(' ');
     }
     return null;
   }
@@ -250,8 +290,7 @@ class KeyBackupCrypto {
       case KeyBackupMethod.recoveryKey:
         final canonical = normalizeRecoveryKey(secret);
         if (canonical == null) throw const FormatException('Recovery key');
-        final key = await Hkdf(hmac: Hmac.sha256(), outputLength: 32)
-            .deriveKey(
+        final key = await Hkdf(hmac: Hmac.sha256(), outputLength: 32).deriveKey(
           secretKey: SecretKey(utf8.encode(canonical)),
           nonce: salt,
           info: utf8.encode(_info),
@@ -259,7 +298,8 @@ class KeyBackupCrypto {
         return key.extractBytes();
       case KeyBackupMethod.passphrase:
         final p = kdf ?? KdfParams.passphraseDefault;
-        return Isolate.run(() => _argon2id(secret, salt, p));
+        final canonical = normalizePassphrase(secret);
+        return Isolate.run(() => _argon2id(canonical, salt, p));
     }
   }
 

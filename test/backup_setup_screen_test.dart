@@ -83,6 +83,29 @@ void main() {
     expect(find.text('The passphrases don\'t match.'), findsOneWidget);
   });
 
+  testWidgets('passphrase: Return moves to the confirm field', (tester) async {
+    await tester.pumpWidget(_host(const BackupSetupScreen()));
+    await _pickPassphrase(tester);
+    final fields = find.byType(TextField);
+    bool focused(int i) => tester
+        .widget<EditableText>(
+          find.descendant(
+            of: fields.at(i),
+            matching: find.byType(EditableText),
+          ),
+        )
+        .focusNode
+        .hasFocus;
+    bool obscured(int i) => tester.widget<TextField>(fields.at(i)).obscureText;
+
+    await tester.enterText(fields.at(0), 'purple tiger rides 42');
+    await tester.testTextInput.receiveAction(TextInputAction.next);
+    await tester.pumpAndSettle();
+
+    expect(focused(1), isTrue, reason: 'focus should land on Confirm');
+    expect(obscured(0), isTrue, reason: 'show/hide must not be touched');
+  });
+
   testWidgets('replacing shows the warning', (tester) async {
     await tester.pumpWidget(_host(const BackupSetupScreen(replacing: true)));
     expect(

@@ -256,6 +256,24 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     }
   }
 
+  Future<void> _makeAdmin(UserModel user) async {
+    final ok = await _confirm(
+      title: 'Make ${user.username} the admin?',
+      body:
+          '${user.username} will be able to rename the group, add and remove '
+          'people, and edit or delete anyone\'s expenses. You\'ll stay in the '
+          'group as a member and can\'t undo this yourself.',
+      action: 'Make admin',
+      destructive: false,
+    );
+    if (ok) {
+      await _run(
+        () => GroupService.makeAdmin(widget.chatId, user.uid),
+        '${user.username} is now the admin',
+      );
+    }
+  }
+
   Future<void> _leave() async {
     final info = _info;
     if (info == null) return;
@@ -292,6 +310,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     required String body,
     required String action,
     Widget? warning,
+    bool destructive = true,
   }) async {
     final colors = Theme.of(context).extension<AppColors>()!;
     final ok = await showDialog<bool>(
@@ -314,7 +333,13 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text(action, style: TextStyle(color: colors.error)),
+            child: Text(
+              action,
+              style: TextStyle(
+                color: destructive ? colors.error : colors.brandTeal,
+                fontWeight: destructive ? null : FontWeight.w600,
+              ),
+            ),
           ),
         ],
       ),
@@ -565,17 +590,52 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
               ),
             ),
       trailing: iAmAdmin && uid != _me
-          ? IconButton(
-              tooltip: 'Remove $name',
-              onPressed: _busy
-                  ? null
-                  : () => _remove(user ?? UserModel(uid: uid, username: name)),
-              icon: Icon(
-                Icons.person_remove_alt_1_rounded,
-                color: colors.textSecondary,
-              ),
+          ? PopupMenuButton<_MemberAction>(
+              tooltip: 'Options for $name',
+              enabled: !_busy,
+              icon: Icon(Icons.more_vert_rounded, color: colors.textSecondary),
+              color: colors.surface,
+              onSelected: (action) {
+                final target = user ?? UserModel(uid: uid, username: name);
+                switch (action) {
+                  case _MemberAction.makeAdmin:
+                    _makeAdmin(target);
+                  case _MemberAction.remove:
+                    _remove(target);
+                }
+              },
+              itemBuilder: (_) => [
+                // A deleted account could never use the role.
+                if (user != null)
+                  PopupMenuItem(
+                    value: _MemberAction.makeAdmin,
+                    child: _menuRow(
+                      Icons.admin_panel_settings_outlined,
+                      'Make admin',
+                      colors.textPrimary,
+                    ),
+                  ),
+                PopupMenuItem(
+                  value: _MemberAction.remove,
+                  child: _menuRow(
+                    Icons.person_remove_alt_1_rounded,
+                    'Remove from group',
+                    colors.error,
+                  ),
+                ),
+              ],
             )
           : null,
+    );
+  }
+
+  Widget _menuRow(IconData icon, String label, Color color) {
+    return Row(
+      children: [
+        Icon(icon, size: 20, color: color),
+        const SizedBox(width: 12),
+        Text(label, style: TextStyle(color: color)),
+      ],
     );
   }
 
@@ -597,6 +657,8 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     );
   }
 }
+
+enum _MemberAction { makeAdmin, remove }
 
 /// Owns its text controller, so it is disposed with the dialog route (after
 /// the exit animation), not while the dialog is still on screen.

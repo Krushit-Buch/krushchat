@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
@@ -10,6 +11,7 @@ import 'package:krushchat/Services/key_backup_crypto.dart';
 import 'package:krushchat/Services/key_backup_service.dart';
 import 'package:krushchat/theme/app_colors.dart';
 import 'package:krushchat/theme/app_theme.dart';
+import 'package:krushchat/utils/secure_screen.dart';
 
 /// Turns on chat backup (or replaces the current one): pick a recovery key
 /// or a passphrase, confirm it, then the keys are encrypted and uploaded.
@@ -51,6 +53,9 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
 
   final _pass = TextEditingController();
   final _confirm = TextEditingController();
+  // Return in the passphrase field goes here. Default traversal would land
+  // on the show/hide button first, and the next keypress would toggle it.
+  final _confirmFocus = FocusNode();
   bool _obscure = true;
   String? _passError;
   String? _confirmError;
@@ -62,6 +67,7 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
   void dispose() {
     _pass.dispose();
     _confirm.dispose();
+    _confirmFocus.dispose();
     super.dispose();
   }
 
@@ -76,8 +82,8 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
 
   Future<void> _copy() async {
     final shown = KeyBackupCrypto.formatRecoveryKey(_recoveryKey);
-    await Clipboard.setData(ClipboardData(text: shown));
-    _scheduleClipboardWipe(shown);
+    await SecureScreen.copySensitive(shown);
+    _scheduleClipboardWipe(shown); // iOS expires it natively; Android doesn't.
     HapticFeedback.selectionClick();
     Get.snackbar(
       'Recovery key copied',
@@ -89,9 +95,29 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
     );
   }
 
+  /// The user's own name and email, which count as easy to guess. Empty if
+  /// they can't be read (no signed-in user, no Firebase in tests).
+  List<String> _userInputs() {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      final email = user?.email;
+      return [?user?.displayName, ?email, ?email?.split('@').first];
+    } catch (_) {
+      return const [];
+    }
+  }
+
   bool _validatePassphrase() {
-    final problem = KeyBackupCrypto.passphraseProblem(_pass.text);
-    final mismatch = problem == null && _confirm.text != _pass.text;
+    final problem = KeyBackupCrypto.passphraseProblem(
+      _pass.text,
+      userInputs: _userInputs(),
+    );
+    // Compare canonical forms: the same text from two keyboards can differ
+    // in Unicode composition.
+    final mismatch =
+        problem == null &&
+        KeyBackupCrypto.normalizePassphrase(_confirm.text) !=
+            KeyBackupCrypto.normalizePassphrase(_pass.text);
     setState(() {
       _passError = problem;
       _confirmError = mismatch ? 'The passphrases don\'t match.' : null;
@@ -182,6 +208,15 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
 
   @override
   Widget build(BuildContext context) {
+    return SecureScreenScope(
+      screenshotWarning:
+          'Your screenshot includes your recovery key. Photos can sync to '
+          'iCloud, so delete it once the key is stored safely.',
+      child: _screen(context),
+    );
+  }
+
+  Widget _screen(BuildContext context) {
     return PopScope(
       canPop: !_saving && _step == _Step.choose,
       onPopInvokedWithResult: (didPop, _) {
@@ -299,30 +334,44 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
             'somewhere safe, like a password manager.',
       ),
       SizedBox(height: AppTheme.spacingLg.h),
-      Semantics(
-        label: 'Recovery key',
-        value: shown.split('').join(' '),
-        child: Container(
-          padding: const EdgeInsets.all(AppTheme.spacingMd),
-          decoration: BoxDecoration(
-            color: colors.surface,
-            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-            border: Border.all(color: colors.textSecondary.withAlpha(60)),
-          ),
-          child: ExcludeSemantics(
-            child: SelectableText(
-              shown.replaceAll('-', ' - '),
-              textAlign: TextAlign.center,
-              style: recoveryKeyFont.copyWith(
-                fontSize: 17.sp,
-                height: 1.7,
-                fontWeight: FontWeight.w600,
-                color: colors.textPrimary,
+      HiddenWhileCaptured(
+        color: colors.textSecondary,
+        borderColor: colors.textSecondary.withAlpha(60),
+        radius: AppTheme.radiusMd,
+        child: Semantics(
+          label: 'Recovery key',
+          value: shown.split('').join(' '),
+          child: Container(
+            padding: const EdgeInsets.all(AppTheme.spacingMd),
+            decoration: BoxDecoration(
+              color: colors.surface,
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              border: Border.all(color: colors.textSecondary.withAlpha(60)),
+            ),
+            child: ExcludeSemantics(
+              child: SelectableText(
+                shown.replaceAll('-', ' - '),
+                textAlign: TextAlign.center,
+                style: recoveryKeyFont.copyWith(
+                  fontSize: 17.sp,
+                  height: 1.7,
+                  fontWeight: FontWeight.w600,
+                  color: colors.textPrimary,
+                ),
               ),
             ),
           ),
         ),
       ),
+      if (defaultTargetPlatform == TargetPlatform.android) ...[
+        SizedBox(height: AppTheme.spacingXs.h),
+        Text(
+          'Screenshots are off on this screen. Write the key down or copy '
+          'it into a password manager.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: colors.textSecondary, fontSize: 13.sp),
+        ),
+      ],
       SizedBox(height: AppTheme.spacingSm.h),
       OutlinedButton.icon(
         onPressed: _saving ? null : _copy,
@@ -409,6 +458,7 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
               keyboardType: TextInputType.visiblePassword,
               autofillHints: const [AutofillHints.newPassword],
               textInputAction: TextInputAction.next,
+              onEditingComplete: _confirmFocus.requestFocus,
               onChanged: (_) {
                 if (_passError != null) setState(() => _passError = null);
               },
@@ -423,6 +473,7 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
             SizedBox(height: AppTheme.spacingMd.h),
             TextField(
               controller: _confirm,
+              focusNode: _confirmFocus,
               enabled: !_saving,
               obscureText: _obscure,
               autocorrect: false,

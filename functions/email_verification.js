@@ -30,6 +30,7 @@ const {
   defineSecret,
   defineString,
   defineInt,
+  defineBoolean,
 } = require("firebase-functions/params");
 const logger = require("firebase-functions/logger");
 const nodemailer = require("nodemailer");
@@ -40,6 +41,11 @@ const SMTP_USER = defineString("SMTP_USER", {
 });
 const SMTP_HOST = defineString("SMTP_HOST", { default: "smtp.gmail.com" });
 const SMTP_PORT = defineInt("SMTP_PORT", { default: 465 });
+// App Check: only the genuine app on a genuine device may call these.
+// On by default. Turn off (ENFORCE_APP_CHECK=false in functions/.env.<project>)
+// only until App Check is registered in the Firebase Console; the emulator
+// turns it off in functions/.env.local. See docs/security.md → App Check.
+const ENFORCE_APP_CHECK = defineBoolean("ENFORCE_APP_CHECK", { default: true });
 
 const REGION = "asia-south1";
 const HOUR_MS = 60 * 60 * 1000;
@@ -91,7 +97,11 @@ function sameHex(a, b) {
  */
 async function loadCaller(request) {
   const uid = request.auth?.uid;
-  if (!uid) throw new HttpsError("unauthenticated", "Sign in first.");
+  if (!uid) {
+    throw new HttpsError("unauthenticated", "Sign in first.", {
+      reason: "signed-out",
+    });
+  }
   const user = await getAuth().getUser(uid);
   if (user.emailVerified) return { user, verified: true };
   const usesPassword = user.providerData.some(
@@ -137,8 +147,23 @@ padding:24px;border:1px solid #dadce0">
 }
 
 exports.sendEmailCode = onCall(
-  { region: REGION, secrets: [SMTP_PASS], maxInstances: 10 },
+  {
+    region: REGION,
+    secrets: [SMTP_PASS],
+    maxInstances: 10,
+    enforceAppCheck: ENFORCE_APP_CHECK,
+    // Replay protection: each send needs a fresh, single-use App Check
+    // token, so a captured token can't be reused to send mail.
+    consumeAppCheckToken: ENFORCE_APP_CHECK,
+  },
   async (request) => {
+    if (request.app?.alreadyConsumed) {
+      throw new HttpsError(
+        "permission-denied",
+        "Couldn't verify this app. Try again.",
+        { reason: "replayed" }
+      );
+    }
     const { user, verified } = await loadCaller(request);
     if (verified) return { status: "already-verified" };
 
@@ -258,7 +283,7 @@ exports.sendEmailCode = onCall(
 );
 
 exports.verifyEmailCode = onCall(
-  { region: REGION, maxInstances: 10 },
+  { region: REGION, maxInstances: 10, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
     const { user, verified } = await loadCaller(request);
     if (verified) return { status: "verified" };

@@ -6,9 +6,11 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:get/get.dart';
-import 'package:krushchat/Screens/chatScreen.dart';
+import 'package:krushchat/Screens/chat_screen.dart';
+import 'package:krushchat/Services/push_token_retry.dart';
 import 'package:krushchat/Services/receipts.dart';
 import 'package:krushchat/Services/user_service.dart';
 import 'package:krushchat/controllers/auth_controller.dart';
@@ -37,6 +39,14 @@ class NotificationService {
   static final _localNotif = FlutterLocalNotificationsPlugin();
 
   static StreamSubscription<String>? _tokenRefreshSub;
+  static AppLifecycleListener? _lifecycle;
+
+  /// Retries the token save when the first fetch fails (offline start).
+  static final _tokenRetry = PushTokenRetry(
+    fetchToken: () => _fcm.getToken(),
+    saveToken: _writeToken,
+    currentUid: () => FirebaseAuth.instance.currentUser?.uid,
+  );
 
   /// Initialise FCM, local notifications, and message listeners.
   /// Must be called after [Firebase.initializeApp].
@@ -44,6 +54,7 @@ class NotificationService {
     await _requestPermissions();
     await _setupLocalNotifications();
     await _setupFcmListeners();
+    _lifecycle ??= AppLifecycleListener(onResume: _tokenRetry.onResume);
   }
 
   /// Save the current FCM token for the signed-in user and keep it fresh.
@@ -60,18 +71,15 @@ class NotificationService {
       if (current == null) return;
       try {
         await _writeToken(current, newToken);
+        _tokenRetry.markSaved(current);
         logDebug('FCM token refreshed');
       } catch (e) {
         logDebug('FCM token refresh save error (${e.runtimeType})');
       }
     });
 
-    try {
-      final token = await _fcm.getToken();
-      if (token != null) await _writeToken(uid, token);
-    } catch (e) {
-      logDebug('FCM token save error (${e.runtimeType})');
-    }
+    // Fetch + save; on failure retries with backoff and on app resume.
+    await _tokenRetry.start(uid);
   }
 
   /// On explicit logout: clear the server token if it still belongs to this
@@ -103,6 +111,7 @@ class NotificationService {
   }
 
   static Future<void> deleteLocalToken() async {
+    _tokenRetry.reset();
     await _tokenRefreshSub?.cancel();
     _tokenRefreshSub = null;
     try {

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:krushchat/Services/encryption_service.dart';
@@ -78,18 +79,19 @@ class _Wrap {
       blob.method == method && blob.salt == salt;
 
   String encode() => jsonEncode({
-        'k': KeyBackupCrypto.bytesToHex(key),
-        'm': method.name,
-        's': salt,
-        if (kdf != null) 'kdf': kdf!.toMap(),
-      });
+    'k': KeyBackupCrypto.bytesToHex(key),
+    'm': method.name,
+    's': salt,
+    if (kdf != null) 'kdf': kdf!.toMap(),
+  });
 
   static _Wrap? decode(String? raw) {
     if (raw == null) return null;
     try {
       final d = jsonDecode(raw) as Map<String, dynamic>;
-      final method =
-          KeyBackupMethod.values.where((m) => m.name == d['m']).firstOrNull;
+      final method = KeyBackupMethod.values
+          .where((m) => m.name == d['m'])
+          .firstOrNull;
       final k = d['k'], s = d['s'];
       if (method == null || k is! String || k.length != 64 || s is! String) {
         return null;
@@ -123,12 +125,15 @@ class KeyBackupService {
   static const _storage = FlutterSecureStorage();
   static final _box = GetStorage();
 
+  /// Tests swap in an in-memory Firestore (test/key_backup_service_test.dart).
+  @visibleForTesting
+  static FirebaseFirestore? firestoreOverride;
+
+  static FirebaseFirestore get _db =>
+      firestoreOverride ?? FirebaseFirestore.instance;
+
   static DocumentReference<Map<String, dynamic>> _doc(String uid) =>
-      FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .collection('private')
-          .doc('keyBackup');
+      _db.collection('users').doc(uid).collection('private').doc('keyBackup');
 
   static String _wrapKey(String uid) => 'e2ee_backup_wrap_$uid';
   static String _pendingKey(String uid) => 'key_backup_pending_$uid';
@@ -142,9 +147,9 @@ class KeyBackupService {
       if (await EncryptionService.instance.hasLocalKey(uid)) {
         return RestoreCheck.notNeeded;
       }
-      final snap = await _doc(uid)
-          .get(const GetOptions(source: Source.server))
-          .timeout(_timeout);
+      final snap = await _doc(
+        uid,
+      ).get(const GetOptions(source: Source.server)).timeout(_timeout);
       return snap.exists ? RestoreCheck.needed : RestoreCheck.notNeeded;
     } catch (e) {
       logDebug('Key backup check failed (${e.runtimeType})');
@@ -159,9 +164,9 @@ class KeyBackupService {
   static Future<KeyBackupBlob> fetch(String uid) async {
     final DocumentSnapshot<Map<String, dynamic>> snap;
     try {
-      snap = await _doc(uid)
-          .get(const GetOptions(source: Source.server))
-          .timeout(_timeout);
+      snap = await _doc(
+        uid,
+      ).get(const GetOptions(source: Source.server)).timeout(_timeout);
     } catch (e) {
       logDebug('Key backup fetch failed (${e.runtimeType})');
       throw const KeyBackupOfflineException();
@@ -177,9 +182,9 @@ class KeyBackupService {
   static Future<KeyBackupStatus> status(String uid) async {
     final DocumentSnapshot<Map<String, dynamic>> snap;
     try {
-      snap = await _doc(uid)
-          .get(const GetOptions(source: Source.server))
-          .timeout(_timeout);
+      snap = await _doc(
+        uid,
+      ).get(const GetOptions(source: Source.server)).timeout(_timeout);
     } catch (e) {
       logDebug('Key backup status failed (${e.runtimeType})');
       throw const KeyBackupOfflineException();
@@ -232,8 +237,9 @@ class KeyBackupService {
     if (keyring == null) throw StateError('No key on this device');
 
     final salt = KeyBackupCrypto.randomBytes(16);
-    final kdf =
-        method == KeyBackupMethod.passphrase ? KdfParams.passphraseDefault : null;
+    final kdf = method == KeyBackupMethod.passphrase
+        ? KdfParams.passphraseDefault
+        : null;
     final wrapKey = await KeyBackupCrypto.deriveWrappingKey(
       method: method,
       secret: secret,
@@ -269,8 +275,12 @@ class KeyBackupService {
     });
     await _storage.write(
       key: _wrapKey(uid),
-      value: _Wrap(wrapKey, method, KeyBackupCrypto.bytesToHex(salt), kdf)
-          .encode(),
+      value: _Wrap(
+        wrapKey,
+        method,
+        KeyBackupCrypto.bytesToHex(salt),
+        kdf,
+      ).encode(),
     );
     await _box.remove(_pendingKey(uid));
   }
@@ -290,8 +300,11 @@ class KeyBackupService {
       salt: KeyBackupCrypto.hexToBytes(blob.salt),
       kdf: blob.kdf,
     );
-    final restored =
-        await KeyBackupCrypto.open(blob: blob, wrappingKey: wrapKey, uid: uid);
+    final restored = await KeyBackupCrypto.open(
+      blob: blob,
+      wrappingKey: wrapKey,
+      uid: uid,
+    );
     final local = await EncryptionService.instance.importKeyring(uid, restored);
     await _storage.write(
       key: _wrapKey(uid),
@@ -374,7 +387,10 @@ class KeyBackupService {
       final Keyring old;
       try {
         old = await KeyBackupCrypto.open(
-            blob: existing, wrappingKey: wrap.key, uid: uid);
+          blob: existing,
+          wrappingKey: wrap.key,
+          uid: uid,
+        );
       } on WrongBackupSecretException {
         throw const _BackupReplaced();
       }
@@ -403,7 +419,10 @@ class KeyBackupService {
     if (wrap == null || blob == null || !wrap.matches(blob)) return null;
     try {
       return await KeyBackupCrypto.open(
-          blob: blob, wrappingKey: wrap.key, uid: uid);
+        blob: blob,
+        wrappingKey: wrap.key,
+        uid: uid,
+      );
     } on WrongBackupSecretException {
       return null;
     } on FormatException {
@@ -411,13 +430,9 @@ class KeyBackupService {
     }
   }
 
-  static Future<void> _run(
-    Future<void> Function(Transaction tx) body,
-  ) async {
+  static Future<void> _run(Future<void> Function(Transaction tx) body) async {
     try {
-      await FirebaseFirestore.instance
-          .runTransaction<void>(body, maxAttempts: 3)
-          .timeout(_timeout);
+      await _db.runTransaction<void>(body, maxAttempts: 3).timeout(_timeout);
     } on _BackupReplaced {
       rethrow;
     } on TimeoutException {
@@ -429,9 +444,9 @@ class KeyBackupService {
   }
 
   static Map<String, dynamic> _toDoc(KeyBackupBlob blob) => {
-        ...blob.toFirestore(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      };
+    ...blob.toFirestore(),
+    'updatedAt': FieldValue.serverTimestamp(),
+  };
 
   static bool _sameKeys(Keyring a, Keyring b) =>
       a.current == b.current &&

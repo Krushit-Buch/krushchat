@@ -57,3 +57,41 @@ class MessageTicks extends StatelessWidget {
     );
   }
 }
+
+/// One member's row in a group message's Info sheet: name, tick and status
+/// word. Screen readers hear it once as "Bob, Read" (the tick and the word
+/// both show the status, so neither is read on its own).
+class MessageInfoRow extends StatelessWidget {
+  final String name;
+  final TickState state;
+  final Color color;
+  final Color nameColor;
+
+  const MessageInfoRow({
+    super.key,
+    required this.name,
+    required this.state,
+    required this.color,
+    required this.nameColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final status = MessageTicks.labelFor(state);
+    return Semantics(
+      label: '$name, $status',
+      excludeSemantics: true,
+      child: ListTile(
+        title: Text(name, style: TextStyle(color: nameColor)),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            MessageTicks(state: state, color: color),
+            SizedBox(width: 6.w),
+            Text(status, style: TextStyle(color: color)),
+          ],
+        ),
+      ),
+    );
+  }
+}
