@@ -3,7 +3,8 @@
  *
  * STATUS: ready to deploy (requires Firebase Blaze plan + SMTP_PASS secret).
  *   cd functions && npm install && firebase deploy --only functions
- * Also exports the email verification functions (email_verification.js).
+ * Also exports the email verification functions (email_verification.js) and
+ * the empty-group cleanup (group_cleanup.js).
  *
  * Privacy: messages are end-to-end encrypted. This function never reads or
  * forwards message content (it only ever has ciphertext anyway). The push
@@ -25,6 +26,11 @@ initializeApp();
 
 // Email verification by code (callables + daily cleanup).
 Object.assign(exports, require("./email_verification"));
+
+// Delete groups once their last member leaves (trigger + daily sweep).
+const groupCleanup = require("./group_cleanup");
+exports.onGroupEmptied = groupCleanup.onGroupEmptied;
+exports.sweepEmptyGroups = groupCleanup.sweepEmptyGroups;
 
 const INVALID_TOKEN_CODES = new Set([
   "messaging/registration-token-not-registered",

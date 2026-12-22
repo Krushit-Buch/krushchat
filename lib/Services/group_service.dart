@@ -46,7 +46,7 @@ class GroupInfo {
 ///   type          'group'
 ///   participants  member uids (2..32 at creation, the admin included)
 ///   admin         uid of the one admin (the creator; handed on when they
-///                 leave)
+///                 leave, or by the admin to another member)
 ///   meta          v3 payload ([MessageCrypto]) of `{"title": ...}`,
 ///                 wrapped for exactly the current members
 ///   createdAt     server time
@@ -254,6 +254,29 @@ class GroupService {
       tx.update(_ref(chatId), {
         'participants': info.members.where((u) => u != uid).toList(),
       });
+    });
+  }
+
+  /// Admin: hand the admin role to member [uid]; I become a regular member.
+  /// Refused for a deleted account (it could never use the role).
+  static Future<void> makeAdmin(String chatId, String uid) async {
+    final me = _me;
+    if (uid == me) return;
+    final Map<String, UserModel> profiles;
+    try {
+      profiles = await UserService.fetchProfiles([uid]);
+    } catch (_) {
+      throw const GroupException('Check your connection and try again.');
+    }
+    if (!profiles.containsKey(uid)) {
+      throw const GroupException('This account no longer exists.');
+    }
+    await _transaction((tx) async {
+      final info = await _readAsAdmin(tx, chatId, me);
+      if (!info.members.contains(uid)) {
+        throw const GroupException('They\'re no longer in this group.');
+      }
+      tx.update(_ref(chatId), {'admin': uid});
     });
   }
 

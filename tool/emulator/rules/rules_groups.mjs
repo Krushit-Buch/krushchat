@@ -129,7 +129,19 @@ check("non-admin adds member denied", await commit(B, setMembers(g, [A, B, D], {
 check("admin adds member", await commit(A, setMembers(g, [A, B, C], { meta: enc(A, [A, B, C]) })) === 200);
 check("new member reads the group", await getS(C, `chats/${g}`) === 200);
 check("admin edit can't also change lastMsg", await commit(A, [upd(`chats/${g}`, { participants: [A.uid, B.uid, C.uid], lastMsg: { ...enc(A, [A, B, C]), id: s2.msgId } }, { mask: ["participants", "lastMsg"] })]) === 403);
-check("admin can't hand admin to someone else directly", await commit(A, [upd(`chats/${g}`, { admin: B.uid }, { mask: ["admin"] })]) === 403);
+// Admin hand-over (make another member admin).
+const setAdmin = (gid, who, extra = {}, mask = []) => [upd(`chats/${gid}`, { admin: who.uid, ...extra }, { mask: ["admin", ...mask] })];
+check("non-admin can't make themself admin", await commit(B, setAdmin(g, B)) === 403);
+check("non-admin can't make another member admin", await commit(B, setAdmin(g, C)) === 403);
+check("admin can't hand admin to a non-member", await commit(A, setAdmin(g, D)) === 403);
+check("admin hand-over can't also change members", await commit(A, setAdmin(g, B, { participants: [A.uid, B.uid] }, ["participants"])) === 403);
+check("admin hand-over can't also rename", await commit(A, setAdmin(g, B, { meta: enc(A, [A, B, C]) }, ["meta"])) === 403);
+check("admin hands admin to B", await commit(A, setAdmin(g, B)) === 200);
+check("ex-admin can't take it back", await commit(A, setAdmin(g, A)) === 403);
+check("ex-admin can't rename", await commit(A, [upd(`chats/${g}`, { meta: enc(A, [A, B, C]) }, { mask: ["meta"] })]) === 403);
+check("ex-admin can't remove members", await commit(A, setMembers(g, [A, B])) === 403);
+check("ex-admin is still a member", await getS(A, `chats/${g}`) === 200);
+check("new admin hands it back to A", await commit(B, setAdmin(g, A)) === 200);
 check("non-admin removes member denied", await commit(B, setMembers(g, [A, B])) === 403);
 check("admin removes member", await commit(A, setMembers(g, [A, B])) === 200);
 check("removed member can't read the group", await getS(C, `chats/${g}`) === 403);

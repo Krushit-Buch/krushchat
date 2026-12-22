@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 /// Semantic color tokens carried as a ThemeExtension so any widget can access
-/// brand-specific colours via Theme.of(context).extension<AppColors>()
+/// brand-specific colours via `Theme.of(context).extension<AppColors>()`
 @immutable
 class AppColors extends ThemeExtension<AppColors> {
   final Color primary;

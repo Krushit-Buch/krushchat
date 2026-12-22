@@ -425,6 +425,18 @@ service cloud.firestore {
               || 'meta' in groupChanged());
       }
 
+      // Admin hands the role to another current member (and becomes a
+      // regular member). Nothing else may change in the same write.
+      function groupAdminTransferOk() {
+        let d = request.resource.data;
+        let o = resource.data;
+        return o.admin == request.auth.uid && verified()
+          && groupChanged().hasOnly(['admin'])
+          && d.admin is string
+          && d.admin != request.auth.uid
+          && d.admin in o.participants;
+      }
+
       // Leave (also used by account deletion, so no verification needed).
       // An admin who leaves hands the role to a remaining member.
       function groupLeaveOk() {
@@ -464,7 +476,8 @@ service cloud.firestore {
                   : validLastMsg(request.resource.data)))
           && validChatState(resource.data))
         || (isGroupMember(resource.data)
-            && (groupActivityOk() || groupAdminEditOk() || groupLeaveOk()));
+            && (groupActivityOk() || groupAdminEditOk()
+                || groupAdminTransferOk() || groupLeaveOk()));
 
       // Chats are hidden per user (deletedAt), never deleted from the client.
       allow delete: if false;

@@ -9,7 +9,7 @@ import 'package:get/get.dart';
 import 'package:krushchat/Screens/Groups/member_picker_screen.dart';
 import 'package:krushchat/Screens/Groups/new_group_screen.dart';
 import 'package:krushchat/Screens/Profile/profile_screen.dart';
-import 'package:krushchat/Screens/chatScreen.dart';
+import 'package:krushchat/Screens/chat_screen.dart';
 import 'package:krushchat/Services/chat_service.dart';
 import 'package:krushchat/Services/group_service.dart';
 import 'package:krushchat/Services/user_service.dart';

@@ -8,6 +8,7 @@ import 'package:krushchat/Services/receipts.dart';
 import 'package:krushchat/Services/user_service.dart';
 import 'package:krushchat/models/user_model.dart';
 import 'package:krushchat/utils/log.dart';
+import 'package:krushchat/utils/message_format.dart';
 
 /// Thrown for user-facing send failures (validation, encryption unavailable).
 class ChatSendException implements Exception {
@@ -239,8 +240,11 @@ class ChatService {
       cacheId: cacheId,
     );
     if (result.error == DecryptError.notForMe) return null;
+    // Expense notices aren't typed messages: shown as they are.
     final text = result.isOk
-        ? result.text
+        ? (result.expense == null
+              ? MessageFormat.plain(result.text ?? '')
+              : result.text)
         : result.error == DecryptError.legacyPlaintext
         ? 'Message removed'
         : 'Encrypted message';

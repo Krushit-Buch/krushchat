@@ -22,7 +22,7 @@ Add both in Firebase Console → Project settings → Android app → SHA certif
 ## Every release
 
 1. Bump `version:` in `pubspec.yaml` (`x.y.z+N`; `N` = versionCode, must increase every upload).
-2. Deploy backend changes that the build depends on (`firebase deploy --only firestore:rules,hosting`). For v0.2 use the full runbook below.
+2. Deploy backend changes that the build depends on (`firebase deploy --only firestore:rules,hosting`). For v0.2 use the launch plan below.
 3. Build: `flutter build appbundle --release`. Fails with a clear message if `android/key.properties` is missing (the bundle can never be debug-signed).
 4. Upload `build/app/outputs/bundle/release/app-release.aab` to Play Console.
 
@@ -33,42 +33,73 @@ Add both in Firebase Console → Project settings → Android app → SHA certif
 - Absent → local release builds (`flutter run --release`, `assembleRelease`) use the debug key so they still install; `bundleRelease` is blocked.
 - `versionCode` / `versionName` come from `pubspec.yaml`.
 
-## v0.2 backend deploy (steps 1–4 together)
+## Before launch: reminder (do not skip)
 
-Nothing from v0.2 is deployed yet. Live rules are pre-v3, so a v0.2 build can't send messages until this runs, and a v0.1 build can't read v3 messages after it. The app isn't on Play yet, so the only old builds are test devices: deploy the backend in one go, then reinstall them. If the app is ever live on Play before this, revisit the order.
+Backend is **not deployed** except Firestore indexes (2026-12-23). Blaze was deferred on purpose (no card until the app earns).
+1. Upgrade to **Blaze** (free quota = $0, card required, budget alert does not cap spend). Add a $5 budget alert.
+2. Set `SMTP_PASS` (free Gmail app password): `firebase functions:secrets:set SMTP_PASS --project krushchat-47a67`.
+3. Deploy in order: `functions` → `firestore:rules,hosting` (never rules/hosting alone: new sign-ups would be locked out). Env file `functions/.env.krushchat-47a67` already exists.
+4. Smoke test on two real phones (Phase 3 step 5), then continue the plan below.
+5. Also open: Play fee ($25 one-time), closed test (12 testers, 14 days) if the account is personal, India DPDP 16–17 gap, real-phone tests.
 
-**Prerequisites (once)**
-1. Merge steps 1–4 into `main` (owner commits).
-2. Blaze plan + $5 budget alert (functions need Blaze).
-3. Gmail 2-Step Verification + app password, then `firebase functions:secrets:set SMTP_PASS`.
-4. Start the emulators (`firebase emulators:start --only auth,firestore`), run `node tool/emulator/rules/rules_groups.mjs` and `node tool/emulator/rules/rules_step4.mjs`, and `flutter test`; all green. (Steps 1–2 rules have no script; check them in the smoke test.)
+## Launch plan (v0.2, re-checked 2026-12-22)
 
-**Deploy (in this order, one sitting)**
-1. Indexes, then wait until every index shows *Enabled* in Firebase Console → Firestore → Indexes (queries fail while building):
-   ```bash
-   firebase deploy --only firestore:indexes
-   ```
-2. Functions (`sendEmailCode`, `verifyEmailCode`, `cleanupUnverifiedAccounts`, `onNewMessage`). Before the rules, so unverified email accounts can get a code the moment `verified()` is enforced:
-   ```bash
-   firebase deploy --only functions
-   ```
-3. Rules + hosting together (the privacy policy and deletion page describe what the new rules allow):
-   ```bash
-   firebase deploy --only firestore:rules,hosting
-   ```
-4. Reinstall a v0.2 build on every test device.
+Ordered. Each phase needs the one before it. **Owner** = Console/account work only you can do. Policy facts checked on Google's pages 2026-12-22: new apps must target API 36 from 31 Aug 2026 (app: 36 ✅); personal Play accounts created after 13 Nov 2023 need a closed test with ≥12 testers opted in for 14 continuous days before production access (support answer 14151465).
 
-**Smoke test on live (throwaway accounts, two devices)**
-- Email sign-up → code arrives → verified. Google sign-in.
-- Chat backup: enable → reinstall → restore.
-- Direct chat: send, ticks (delivered/read), typing, reply, edit, react, delete for everyone.
-- Group of 3: create, rename, add, remove, leave; group ticks + Info sheet.
-- Key change: reinstall one device without backup → warning, send held until OK, group name re-sealed after admin opens the group, old messages show delivered not read.
-- Web deletion page: sign in + delete a throwaway account; its receipts/typing/messages gone.
-- `https://krushchat-47a67.web.app/privacy` shows the new effective date.
+Order conflict fixed here: functions enforce App Check by default, but Android App Check needs Play's app-signing SHA-256, which exists only after the first upload. So functions go out first with enforcement **off**, and it is switched on once App Check metrics are clean (Phase 3 step 7).
 
-**After**
-- Owner runs `functions/scripts/purge_legacy_plaintext.js` (dry run, then `--apply --confirm <id>`).
+### Phase 0 — Code (owner)
+1. Commit and merge `feature/release-blockers` into `main`.
+2. All green: `flutter analyze` (no issues), `flutter test` (161), and with emulators running (`firebase emulators:start --only auth,firestore,functions`): `node tool/emulator/rules/rules_account.mjs` (63), `rules_groups.mjs` (69), `rules_step4.mjs` (73), `rules_expenses.mjs` (72), `node tool/emulator/functions/group_cleanup_test.mjs` (27).
+
+### Phase 1 — Accounts and keys (owner, once)
+1. Firebase Blaze plan + budget alert ($5).
+2. Email sender for sign-up codes. Gmail works but caps sends (~500/day) and may land in spam: fine for closed testing, replace before a wide launch. Gmail: 2-Step Verification + app password, then `firebase functions:secrets:set SMTP_PASS`.
+3. Upload keystore (see "One-time: upload key" above).
+4. Play Console: create the app (`com.app.krushchat`). Developer name must match the privacy policy (Krushit Buch).
+5. iOS only, if shipping it: DeviceCheck key in the Apple Developer account (key ID + team ID).
+
+### Phase 2 — First upload to Internal testing
+1. Bump `version:` in `pubspec.yaml`; `flutter build appbundle --release`; upload to Internal testing.
+2. Play Console → App integrity: copy the **app signing** SHA-1/SHA-256; with the upload key's SHA-1/SHA-256, add all four to Firebase → Project settings → Android app. Download the new `google-services.json`, rebuild, re-upload (Google Sign-In needs this, see above).
+3. Firebase → App Check: Android → Play Integrity (uses that SHA-256); in Play Console → App integrity → Play Integrity API, link the Firebase Cloud project. iOS → DeviceCheck key. Manage debug tokens: add each dev device's token (printed once by a debug build).
+
+### Phase 3 — Backend deploy (one sitting)
+1. Create `functions/.env.krushchat-47a67` with `ENFORCE_APP_CHECK=false` (first deploy only; see step 7).
+2. Indexes, then wait until all show *Enabled*: `firebase deploy --only firestore:indexes`
+3. Functions (`sendEmailCode`, `verifyEmailCode`, `cleanupUnverifiedAccounts`, `onNewMessage`, `onGroupEmptied`, `sweepEmptyGroups`), before the rules so unverified accounts can get a code the moment rules require it: `firebase deploy --only functions`
+4. Rules + hosting together (privacy policy and deletion page describe the new behaviour): `firebase deploy --only firestore:rules,hosting`
+5. Reinstall the v0.2 build on every test device. Smoke test on live, throwaway accounts, two devices:
+   - Email sign-up → code arrives → verified. Google sign-in (release build from Internal testing).
+   - Chat backup: enable → reinstall → restore. Screenshot blocked on the recovery-key screen (Android); app-switcher cover and screenshot warning (iOS).
+   - Direct chat: send, ticks, typing, reply, edit, react, delete for everyone.
+   - Group of 3: create, rename, add, remove, leave; Info sheet (TalkBack/VoiceOver reads each row once). Last member leaves → group gone in Firestore within minutes.
+   - Expenses in a group: add, edit, settle; balances match on both phones.
+   - Key change: reinstall one device without backup → warning, send held until OK.
+   - Web deletion page: sign in + delete a throwaway account.
+   - `https://krushchat-47a67.web.app/privacy` shows the new text.
+6. Run `functions/scripts/purge_legacy_plaintext.js` (dry run, then `--apply --confirm <id>`).
+7. After a few days, Firebase → App Check → metrics show almost all requests verified: delete `functions/.env.krushchat-47a67` (or set `ENFORCE_APP_CHECK=true`) and `firebase deploy --only functions`. Later, enforce App Check for Firestore (Console toggle).
+
+### Phase 4 — Play Console: App content and store listing (owner)
+- Privacy policy URL: `https://krushchat-47a67.web.app/privacy`.
+- Data safety: answers in `play-store-checklist.md` (incl. Device or other IDs → fraud prevention; Messages; App activity; Financial info → Other). Data deletion URL: `https://krushchat-47a67.web.app/delete-account`.
+- App access: the app needs sign-in → give reviewers a working, **already-verified** test account (email + password) and note that chats need a second account.
+- Target audience: 16–17 and 18+ only. Open legal gap: India's DPDP treats 16–17 as children needing parental consent; not handled in the app.
+- Content rating questionnaire (messaging app, users can talk to each other).
+- Ads: none. Financial features: none (expenses are records only, no money moves).
+- Store listing: name, short and full description, 512×512 icon, 1024×500 feature graphic, at least 2 phone screenshots, contact email.
+
+### Phase 5 — Closed testing (if your Play account is personal and created after 13 Nov 2023)
+- Closed track with ≥12 testers who stay opted in for 14 continuous days, then apply for production access (answer honestly about what was tested). Fix what testers report.
+
+### Phase 6 — Production
+- Staged rollout (e.g. 10% → 50% → 100%), watching crash reports, App Check metrics and function errors.
+
+### Still to test on real phones (no automated cover)
+- Key backup on real Keychain/Keystore and real Firestore offline behaviour (enable → reinstall → restore).
+- Screen protection: FLAG_SECURE (Android), iOS recording placeholder and screenshot warning.
+- Info sheet with VoiceOver/TalkBack; offline app start; Google Sign-In in a Play-signed build; web account deletion end to end.
 
 **Rollback**
 - Rules: Firebase Console → Firestore → Rules → history → restore the previous version.

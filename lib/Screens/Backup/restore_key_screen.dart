@@ -10,6 +10,7 @@ import 'package:krushchat/Services/key_backup_service.dart';
 import 'package:krushchat/controllers/auth_controller.dart';
 import 'package:krushchat/theme/app_colors.dart';
 import 'package:krushchat/theme/app_theme.dart';
+import 'package:krushchat/utils/secure_screen.dart';
 
 /// Unlocks the chat backup with the recovery key or passphrase.
 ///
@@ -80,8 +81,10 @@ class _RestoreKeyScreenState extends State<RestoreKeyScreen> {
       if (mounted) setState(() => _blob = blob);
     } on KeyBackupOfflineException {
       if (mounted) {
-        setState(() => _loadError =
-            'Couldn\'t reach the server. Check your connection and try again.');
+        setState(
+          () => _loadError =
+              'Couldn\'t reach the server. Check your connection and try again.',
+        );
       }
     } on KeyBackupMissingException catch (e) {
       if (mounted) {
@@ -97,14 +100,20 @@ class _RestoreKeyScreenState extends State<RestoreKeyScreen> {
     if (uid == null || _busy || _blob == null) return;
     final secret = _secret.text;
     if (secret.trim().isEmpty) {
-      setState(() => _error = _isPassphrase
-          ? 'Enter your passphrase.'
-          : 'Enter your recovery key.');
+      setState(
+        () => _error = _isPassphrase
+            ? 'Enter your passphrase.'
+            : 'Enter your recovery key.',
+      );
       return;
     }
-    if (!_isPassphrase && KeyBackupCrypto.normalizeRecoveryKey(secret) == null) {
-      setState(() => _error = 'A recovery key has 32 letters and numbers. '
-          'Check for missing or extra characters.');
+    if (!_isPassphrase &&
+        KeyBackupCrypto.normalizeRecoveryKey(secret) == null) {
+      setState(
+        () => _error =
+            'A recovery key has 32 letters and numbers. '
+            'Check for missing or extra characters.',
+      );
       return;
     }
     FocusScope.of(context).unfocus();
@@ -131,19 +140,25 @@ class _RestoreKeyScreenState extends State<RestoreKeyScreen> {
         await AuthController.to.completeKeyRestore();
       }
     } on WrongBackupSecretException {
-      _fail(_isPassphrase
-          ? 'That passphrase doesn\'t unlock your backup. Check it and try '
-              'again.'
-          : 'That recovery key doesn\'t unlock your backup. Check it and try '
-              'again.');
+      _fail(
+        _isPassphrase
+            ? 'That passphrase doesn\'t unlock your backup. Check it and try '
+                  'again.'
+            : 'That recovery key doesn\'t unlock your backup. Check it and try '
+                  'again.',
+      );
     } on FormatException {
-      _fail('A recovery key has 32 letters and numbers. Check for missing or '
-          'extra characters.');
+      _fail(
+        'A recovery key has 32 letters and numbers. Check for missing or '
+        'extra characters.',
+      );
     } on KeyBackupOfflineException {
       _fail('No connection. Check your internet and try again.');
     } on KeyBackupMissingException {
-      _fail('Your backup was turned off or replaced. Go back and check Chat '
-          'backup.');
+      _fail(
+        'Your backup was turned off or replaced. Go back and check Chat '
+        'backup.',
+      );
     } catch (_) {
       _fail('Couldn\'t restore your backup. Try again.');
     } finally {
@@ -195,6 +210,15 @@ class _RestoreKeyScreenState extends State<RestoreKeyScreen> {
 
   @override
   Widget build(BuildContext context) {
+    return SecureScreenScope(
+      screenshotWarning:
+          'This screenshot may show your recovery key or passphrase. '
+          'Delete it from Photos so it doesn\'t sync to iCloud.',
+      child: _screen(context),
+    );
+  }
+
+  Widget _screen(BuildContext context) {
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: widget.fromSettings
@@ -238,7 +262,8 @@ class _RestoreKeyScreenState extends State<RestoreKeyScreen> {
         icon: Icons.cloud_off_rounded,
         tone: colors.error,
         title: 'Couldn\'t check for a chat backup',
-        body: 'Connect to the internet so KrushChat can look for your chat '
+        body:
+            'Connect to the internet so KrushChat can look for your chat '
             'backup before setting up encryption on this device.',
       ),
       SizedBox(height: AppTheme.spacingLg.h),
@@ -286,7 +311,8 @@ class _RestoreKeyScreenState extends State<RestoreKeyScreen> {
       const BackupHeader(
         icon: Icons.system_update_rounded,
         title: 'Update KrushChat',
-        body: 'Your chat backup was made with a newer version of KrushChat. '
+        body:
+            'Your chat backup was made with a newer version of KrushChat. '
             'Update the app to restore it.',
       ),
       if (!widget.fromSettings) ...[
@@ -308,7 +334,8 @@ class _RestoreKeyScreenState extends State<RestoreKeyScreen> {
       const BackupHeader(
         icon: Icons.cloud_queue_rounded,
         title: 'No chat backup found',
-        body: 'Your backup was turned off or deleted, so there is nothing to '
+        body:
+            'Your backup was turned off or deleted, so there is nothing to '
             'restore.',
       ),
       SizedBox(height: AppTheme.spacingLg.h),
@@ -328,56 +355,68 @@ class _RestoreKeyScreenState extends State<RestoreKeyScreen> {
     return [
       BackupHeader(
         icon: Icons.lock_open_rounded,
-        title: widget.fromSettings ? 'Unlock older messages' : 'Restore your chats',
-        body: 'Your messages are end-to-end encrypted. Enter the $what you '
+        title: widget.fromSettings
+            ? 'Unlock older messages'
+            : 'Restore your chats',
+        body:
+            'Your messages are end-to-end encrypted. Enter the $what you '
             'saved when you turned on chat backup.',
       ),
       SizedBox(height: AppTheme.spacingLg.h),
-      TextField(
-        controller: _secret,
-        enabled: !_busy,
-        autofocus: true,
-        obscureText: _isPassphrase && _obscure,
-        autocorrect: false,
-        enableSuggestions: false,
-        enableIMEPersonalizedLearning: false,
-        keyboardType:
-            _isPassphrase ? TextInputType.visiblePassword : TextInputType.text,
-        textCapitalization: _isPassphrase
-            ? TextCapitalization.none
-            : TextCapitalization.characters,
-        autofillHints: _isPassphrase ? const [AutofillHints.password] : null,
-        textInputAction: TextInputAction.done,
-        onSubmitted: (_) => _restore(),
-        onChanged: (_) {
-          if (_error != null) setState(() => _error = null);
-        },
-        style: _isPassphrase
-            ? TextStyle(color: colors.textPrimary)
-            : recoveryKeyFont.copyWith(color: colors.textPrimary),
-        decoration: InputDecoration(
-          labelText: _isPassphrase ? 'Passphrase' : 'Recovery key',
-          hintText: _isPassphrase ? null : 'XXXX-XXXX-XXXX-…',
-          helperText: _isPassphrase
-              ? null
-              : '32 letters and numbers. Dashes and spaces are optional.',
-          helperMaxLines: 2,
-          errorText: _error,
-          errorMaxLines: 3,
-          prefixIcon: Icon(
-            _isPassphrase ? Icons.password_rounded : Icons.key_rounded,
-            size: 20,
-            color: colors.textSecondary,
+      // iOS recording / mirroring: dots, so a typed key isn't captured.
+      ValueListenableBuilder<bool>(
+        valueListenable: SecureScreen.captured,
+        builder: (context, captured, field) => TextField(
+          controller: _secret,
+          enabled: !_busy,
+          autofocus: true,
+          obscureText: captured || (_isPassphrase && _obscure),
+          autocorrect: false,
+          enableSuggestions: false,
+          enableIMEPersonalizedLearning: false,
+          keyboardType: _isPassphrase
+              ? TextInputType.visiblePassword
+              : TextInputType.text,
+          textCapitalization: _isPassphrase
+              ? TextCapitalization.none
+              : TextCapitalization.characters,
+          autofillHints: _isPassphrase ? const [AutofillHints.password] : null,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => _restore(),
+          onChanged: (_) {
+            if (_error != null) setState(() => _error = null);
+          },
+          style: _isPassphrase
+              ? TextStyle(color: colors.textPrimary)
+              : recoveryKeyFont.copyWith(color: colors.textPrimary),
+          decoration: InputDecoration(
+            labelText: _isPassphrase ? 'Passphrase' : 'Recovery key',
+            hintText: _isPassphrase ? null : 'XXXX-XXXX-XXXX-…',
+            helperText: captured
+                ? 'Hidden while your screen is recorded or shared.'
+                : _isPassphrase
+                ? null
+                : '32 letters and numbers. Dashes and spaces are optional.',
+            helperMaxLines: 2,
+            errorText: _error,
+            errorMaxLines: 3,
+            prefixIcon: Icon(
+              _isPassphrase ? Icons.password_rounded : Icons.key_rounded,
+              size: 20,
+              color: colors.textSecondary,
+            ),
+            suffixIcon: _isPassphrase
+                ? IconButton(
+                    tooltip: _obscure ? 'Show passphrase' : 'Hide passphrase',
+                    icon: Icon(
+                      _obscure
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined,
+                    ),
+                    onPressed: () => setState(() => _obscure = !_obscure),
+                  )
+                : null,
           ),
-          suffixIcon: _isPassphrase
-              ? IconButton(
-                  tooltip: _obscure ? 'Show passphrase' : 'Hide passphrase',
-                  icon: Icon(_obscure
-                      ? Icons.visibility_outlined
-                      : Icons.visibility_off_outlined),
-                  onPressed: () => setState(() => _obscure = !_obscure),
-                )
-              : null,
         ),
       ),
       SizedBox(height: AppTheme.spacingLg.h),
@@ -400,7 +439,8 @@ class _RestoreKeyScreenState extends State<RestoreKeyScreen> {
       ],
       SizedBox(height: AppTheme.spacingMd.h),
       BackupNote(
-        text: 'KrushChat never sees your $what. If it\'s lost, nobody can '
+        text:
+            'KrushChat never sees your $what. If it\'s lost, nobody can '
             'unlock this backup.',
       ),
     ];

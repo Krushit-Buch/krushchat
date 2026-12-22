@@ -184,9 +184,9 @@ class BackupNote extends StatelessWidget {
               child: Text(
                 text,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: colors.textPrimary,
-                      height: 1.45,
-                    ),
+                  color: colors.textPrimary,
+                  height: 1.45,
+                ),
               ),
             ),
           ],
@@ -198,8 +198,18 @@ class BackupNote extends StatelessWidget {
 
 String formatBackupDate(DateTime d) {
   const months = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
   ];
   final local = d.toLocal();
   return '${local.day} ${months[local.month - 1]} ${local.year}';

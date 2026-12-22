@@ -11,8 +11,9 @@ People who want simple, private chat with known contacts.
 - Onboarding: display name, optional photo.
 - Find users by username prefix or exact email.
 - 1:1 text chat, end-to-end encrypted. Unread counts.
-- Group chats (v0.2 step 3, built): up to 32 people, end-to-end encrypted messages and group name. Creator is admin: renames, adds, removes. Anyone can leave. New members don't see earlier messages.
+- Group chats (v0.2 step 3, built): up to 32 people, end-to-end encrypted messages and group name. Creator is admin: renames, adds, removes, and can hand the admin role to another member (2026-12-22). One admin at a time. Anyone can leave. New members don't see earlier messages.
 - Message features (v0.2 step 4, built): ticks sent / delivered / read (groups: read when every member read), reply (swipe or menu), edit within 15 min, delete for me / for everyone within 48 h, encrypted reactions (6 quick emojis), typing indicator with the typer's name, per-member message info in groups.
+- Text formatting (2026-12-22): bold, italic, strikethrough, monospace, bullets, numbering, quotes, typed with WhatsApp-style symbols or picked from the text-selection menu (styles only). No underline (looks like a link).
 - Chat list with decrypted previews.
 - Clear chat / delete chat (your side only).
 - Push notifications with a generic body ("New message").

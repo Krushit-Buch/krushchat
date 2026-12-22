@@ -14,6 +14,7 @@
 ## Email verification (email/password sign-up)
 1. Register → Firebase creates the Auth user → `_handleAuthChanged` sees an unverified password account → stops before profile/keys/session, holds the fresh-sign-in flag + username, sets `needsEmailVerification`.
 2. `VerifyEmailScreen` opens → `sendEmailCode` (60 s cooldown; reopening the app inside the cooldown keeps the earlier code silently).
+   - Both callables need a valid App Check token (release: Play Integrity / DeviceCheck). Rejected → "Couldn't verify this app. Update KrushChat from the store and try again…"; a replayed send token → "Couldn't verify this app. Try again."
 3. User types/pastes/autofills the code → auto-submit → `verifyEmailCode`. Wrong → "N tries left"; 5 wrong / expired → ask for a new code.
 4. Success → server sets `emailVerified` → client forces a token refresh (rules read `email_verified` from the token) → `completeEmailVerification` resumes step 2 of Auth (profile, keys, session) → onboarding.
 5. "Use a different email" → deletes the new Auth user if it has no profile, else signs out. "Sign out" → login.
@@ -65,8 +66,9 @@
 
 ## Groups
 - New group: chat list header "New group" (group-add icon) → pick people (recent chats + search; people without a key can't be picked) → name (≤50 chars, encrypted) → Create → opens the group. Creator is admin.
-- Group info: tap the group app bar. Shows name, "N of 32 members", members (admin first). Admin: rename (pencil), Add people (picker, existing members shown as "Already in this group"), remove (person-remove icon + confirm). Everyone: Leave group (confirm; an admin's dialog names the next admin).
+- Group info: tap the group app bar. Shows name, "N of 32 members", members (admin first). Admin: rename (pencil), Add people (picker, existing members shown as "Already in this group"), ⋮ per member → Make admin (confirm; the admin role moves to them and you become a member) or Remove from group (confirm). Everyone: Leave group (confirm; an admin's dialog names the next admin).
 - Removed or left: the chat screen swaps the input for "You're no longer in this group"; messages can't be loaded (rules deny). The group drops out of the chat list.
+- Last member leaves (or deletes their account): the server deletes the group, its messages and expenses within minutes (`onGroupEmptied`), or at the next daily sweep.
 - Joining later: messages from before you joined are hidden (no key was wrapped for you).
 - Key changes: one banner lists every member whose key changed; OK acknowledges all of them. Sending is blocked until then.
 
@@ -82,12 +84,14 @@
 
 ## Notifications
 - Cloud Function (not deployed, needs Blaze) on message create → FCM to every member except the sender: title = sender name, body = "New message" (direct) or "New group message" (group, title is encrypted so never shown), data = {senderId, chatId}.
+- Push token: saved to `users/{uid}/private/account.fcmToken` on every app start/sign-in. If the fetch fails (offline start, no cached token), `PushTokenRetry` tries again after 15 s, 30 s, 1 m, 2 m, then every 5 min, and at once when the app returns to the foreground; a token from FCM's refresh stream also counts. Stops on sign-out/account deletion until the next sign-in/app start.
 - Tap → wait for auth setup → group id (`g-…`) opens the group (membership checked by rules); otherwise load the sender profile and open the direct chat.
 
 ## Message actions (v0.2 step 4)
 - Long-press a bubble → sheet: reaction row (6 emojis, v3 messages I can read), Reply, Copy, Edit (mine, ≤15 min), Info (my group message), Delete.
 - Reply: swipe a bubble right past the threshold (haptic) or menu → "Replying to X" bar with the quote and ✕. Send → message carries the reply. Failure restores text and the reply bar.
 - Group name after a key change: a member on a new device without a backup sees "Group" until the admin opens the group and taps OK on the key-change warning; the admin's app then re-encrypts the name for the new key in the background.
+- Format: type `*bold*` `_italic_` `~strike~` `` `mono` `` ```` ```code``` ````, `- item`, `1. item`, `> quote`, or select text → menu → style (again = remove). Return in a list starts the next item; Return on an empty item ends it. Symbols count only at word edges; links are left alone.
 - Edit: menu → text goes into the input, "Editing message" bar, send button becomes ✓. Save → re-sealed with the same content key, "edited" label for everyone. Window passed / offline / key change → snackbar, text stays.
 - Delete: dialog → "Delete for me" (hidden on this phone, Undo) or "Delete for everyone" (mine, ≤48 h; becomes "You deleted this message" / "This message was deleted"; chat preview follows if it was the last message).
 - React: tap an emoji (again on mine = remove). Chips under the bubble with counts; tap my chip to remove, tap/long-press others to see who reacted.

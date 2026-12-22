@@ -37,7 +37,7 @@ Last updated: 2026-12-09 (legacy plaintext cleanup, branch `fix/firebase-version
 - Wrapping key cached on-device in secure storage (same protection as the private key it wraps). Lets the device re-seal without prompting.
 - Re-seal is a transaction that aborts if the backup was replaced elsewhere and merges the keys already in it: no device can silently drop another's keys.
 - Lost secret = backup unrecoverable (by design). Turn-off deletes the server doc.
-- Recovery key "Copy" puts it on the clipboard; the snackbar tells the user to clear it. Android 13+ shows a clipboard preview; nothing else reads it in-app.
+- Recovery key "Copy" uses a sensitive copy (`SecureScreen.copySensitive`): Android marks the clip `IS_SENSITIVE` (13+ preview shows dots); iOS sets it local-only (no Universal Clipboard to the user's Mac/iPad) with a 60 s expiry that holds even if the app is killed. Plus the 60 s in-app wipe (needed on Android, which has no expiry). Falls back to a plain copy if the native side fails.
 
 ## Data handling
 
@@ -197,7 +197,7 @@ Forgot password (added after the review, same branch):
 - Reset emails are unauthenticated: anyone can request one for any address, bounded by Firebase's own per-project quotas. App Check (below) would also cover this.
 
 Open (before launch):
-- **App Check not enforced.** Anyone with the public API key can create accounts and trigger code emails (bounded by the caps above). Needs `firebase_app_check` + Play Integrity in the app, then `enforceAppCheck: true` on both callables.
+- **App Check: code done 2026-12-22, Console setup pending** (see "App Check" below). Until then, deploy with `ENFORCE_APP_CHECK=false` or email sign-up fails.
 - **Account squatting (M1).** Someone can register another person's address. Mitigated: the owner can reset the password from the "already exists" error (reset also verifies the email and revokes the squatter), sign in with Google, or wait for the 7-day cleanup.
 - Daily per-address quota is burned even when SMTP fails (only affects that address).
 - The code is in the email subject, so it shows in lock-screen previews (common practice; accepted).
@@ -219,11 +219,11 @@ ECC flutter-reviewer: gate flow confirmed (no loop/deadlock/double setup). Fixed
 - Radio cards merged into one announced control; loading text is a live region; `setState` after dispose in turn-off; non-offline errors no longer reported as "no connection"; restore screen could spin forever with no user.
 
 Accepted / open:
-- Passphrase KDF stays at the OWASP minimum (Argon2id 19 MiB, t=2): pure-Dart Argon2 at 64 MiB+ risks multi-second stalls / OOM on low-end phones. Mitigation: recovery key is the default and recommended; passphrase ≥12 chars + denylist. Anyone who takes over the Firebase account (e.g. via the reset email) can download the blob and guess offline — weak passphrases are the residual risk. Revisit with a native Argon2 or zxcvbn.
-- No FLAG_SECURE on the recovery-key screen (needs a native plugin); no Android 13 "sensitive" clip flag.
-- No Unicode (NFKC) normalisation of passphrases: the same phrase typed with a different keyboard/IME could fail to restore. Needs a normalisation package + format flag.
+- Passphrase KDF stays at the OWASP minimum (Argon2id 19 MiB, t=2): pure-Dart Argon2 at 64 MiB+ risks multi-second stalls / OOM on low-end phones. Mitigation: recovery key is the default and recommended; passphrase ≥12 chars and, since 2026-12-22, ≥10^12 estimated guesses by zxcvbn. Anyone who takes over the Firebase account (e.g. via the reset email) can download the blob and guess offline. Revisit with a native Argon2.
+- ~~No FLAG_SECURE on the recovery-key screen~~ Done 2026-12-22 (see below). Sensitive clipboard flag done 2026-12-22 (see "Sensitive copy" below).
+- ~~No NFKC normalisation of passphrases~~ Done 2026-12-22 (see below).
 - AAD doesn't bind method/salt/kdf (not exploitable: only the owner writes the doc and wrong params derive a wrong key). Plaintext length reveals the number of retired keys.
-- Service-level flows (enable / restore / re-seal against Firestore) are not automated-tested; covered by review + rules tests only. Run a manual device test before release.
+- ~~Service-level flows are not automated-tested~~ Covered 2026-12-22 by `test/key_backup_service_test.dart` (18 tests, in-memory Firestore, mutation-checked). Not covered: real Firestore transaction/offline behaviour and real Keychain/Keystore; still do one manual device test (enable → reinstall → restore) before release.
 
 2026-12-09 iOS manual test:
 - Legacy plaintext messages (`encrypted: false`, written by pre-E2EE builds) still sit in Firestore and render in the app. Contradicts the privacy policy ("we store only encrypted text") and the Play data-safety answer. → Addressed below (cleanup script built; **production run pending**).
@@ -264,7 +264,7 @@ Open / accepted:
 - `lastMsg` copies in groups you left keep your (encrypted) preview until the next message; not reachable after leaving.
 
 ### 2026-12-20 — Message features (v0.2 step 4)
-Scope: ticks/receipts, reply, edit, delete for me / everyone, reactions, typing; `message_crypto` (CEK reuse, reaction seal), encryption/chat/receipt/typing services, push delivered marking, account deletion (app + web), rules (edit/react/tombstone, receipts, typing, collection-group lists), indexes, chat screen. Checks: `flutter analyze` 0 errors/warnings (10 old infos), `flutter test` 70/70, rules emulator 67/67 (`rules_step4.mjs`) + step 3 regression 69/69, rules validator OK. ECC security-reviewer: no critical/high; all invariants hold (ciphertext only, edits can't add readers or move unread, reactions bound to message + uid, tombstones irreversible, receipts monotonic and own-doc only, no leaks in `chatScreen`).
+Scope: ticks/receipts, reply, edit, delete for me / everyone, reactions, typing; `message_crypto` (CEK reuse, reaction seal), encryption/chat/receipt/typing services, push delivered marking, account deletion (app + web), rules (edit/react/tombstone, receipts, typing, collection-group lists), indexes, chat screen. Checks: `flutter analyze` 0 errors/warnings (10 old infos), `flutter test` 70/70, rules emulator 67/67 (`rules_step4.mjs`) + step 3 regression 69/69, rules validator OK. ECC security-reviewer: no critical/high; all invariants hold (ciphertext only, edits can't add readers or move unread, reactions bound to message + uid, tombstones irreversible, receipts monotonic and own-doc only, no leaks in `chat_screen`).
 
 Fixed:
 - **M: forged reply quotes.** The reply's sender and quote are the replier's claim. The bubble now shows the original's real sender and its own decrypted text when the original is loaded; a reply to a message outside the loaded window shows "Earlier message" instead of a name.
@@ -341,3 +341,73 @@ Open / accepted:
 - Unknown: onboarding is treated as done unless this device marked it unfinished. No security impact; it only decides which screen shows.
 - Checks: `flutter analyze` 10 old infos; `flutter test` 125/125. Not run on a device or simulator (owner request).
 
+### 2026-12-22 — Release blockers (App Check, rules tests, a11y)
+**App Check**
+- App: `lib/utils/app_check.dart`, activated in `main.dart` right after Firebase init. Release: Play Integrity (Android), DeviceCheck (iOS). Debug builds: debug provider. Activation failure is logged by type only and never blocks start-up.
+- Functions: `sendEmailCode` and `verifyEmailCode` reject calls without a valid App Check token (401). `sendEmailCode` also consumes the token (replay protection): the app asks for a single-use token for it, and a replayed token gets `permission-denied` / `replayed`.
+- Switch: `ENFORCE_APP_CHECK` param, default true. `functions/.env.local` sets false for the emulator only (debug builds have no registered debug token there).
+- Verified on the Functions emulator: enforced → both callables 401 without a token; off → calls reach the handler; signed-out error now carries `reason: signed-out` so the app no longer shows "session ended" for an App Check rejection.
+- Console steps before deploying functions (owner):
+  1. Firebase Console → App Check → Android app → Play Integrity (needs the app signing key SHA-256 from Play Console; link the Play project).
+  2. iOS app → DeviceCheck (upload a DeviceCheck key from the Apple Developer account: key ID + team ID).
+  3. Register debug tokens for dev devices (printed once in logcat / Xcode console by a debug build) under Manage debug tokens.
+  4. After a few days of clean metrics, enforce App Check for Firestore (Console toggle). Not enforced yet: rules still protect data, but the API can be scripted with the public key.
+- Limits: App Check raises the cost of abuse; it doesn't stop a rooted device or a determined attacker. Server caps (per-address, global) stay the real limit. Play Integrity standard quota is 10k/day; replay protection uses one attestation per code send.
+- Package: `firebase_app_check` 0.4.9 (latest compatible with firebase_core 4.x). 0.5.x requires firebase_core 5.
+
+**Rules tests**: `tool/emulator/rules/rules_account.mjs` 63/63 — unverified users can't create profiles, search, back up keys, start chats or groups; they can read/write/delete their own private account doc; code/limit collections closed to clients; profile field allow-list, photo URL allow-list, search cap 20, createdAt server-set and immutable; private doc owner-only with field caps; key backup shape (KDF floor, hex lengths, method/kdf pairing, server time) and owner-only. Other suites unchanged: expenses 72, groups 69, step4 73.
+
+**A11y**: Info-sheet rows now announce once ("Bob, Read"); covered by `test/message_info_row_test.dart` (fails with the fix removed).
+
+Checks: `flutter analyze` 10 old infos; `flutter test` 129/129. No secrets added (`.env.local` holds only non-secret params; SMTP password stays a Secret Manager secret).
+
+### 2026-12-22 — Key backup hardening
+- **Passphrase normalisation:** NFKC (`unorm_dart`) before Argon2id, the strength check and the confirm-match check, so the same text from different keyboards (composed/decomposed accents, full-width forms) derives the same key. No format version bump: no backup has shipped, and NFKC is the identity on ASCII (known-answer tests unchanged). Test: composed and decomposed "café…" derive the same wrapping key.
+- **Passphrase strength:** zxcvbn (`zxcvbnm` 1.1.2, English + common dictionaries, ~20 ms on submit only). Rejects below 10^12 estimated guesses (≈ a random 12-character password); the user's display name and email, and app words, are penalised inputs. Examples: "Summer2026!!" 10^8, "Thisismypassword" 10^8.3 rejected; "purple tiger rides 42" 10^16, four random words 10^18–20 accepted. Service-level check still runs (without user inputs) as a backstop.
+- **Screen protection** (`lib/utils/secure_screen.dart`, on the backup setup and restore screens):
+  - Android: `FLAG_SECURE` (no screenshots, no recording, blank app-switcher preview); inline note on the key screen so a blocked screenshot isn't confusing.
+  - iOS (can't block screenshots): app-switcher snapshot covered by a native view; while recording/mirroring the key card is replaced by a placeholder (live region); after a screenshot, a snackbar advises deleting it (iCloud sync).
+  - Reference-counted; native events ignored when no secure screen is open. Widget tests 6/6 with a mocked channel.
+  - Limits: iOS screenshot is only detected after the fact; the restore input field is not hidden while recording (the user is typing into it); the app-switcher cover relies on `willResignActive` timing. Not yet checked on real devices.
+- Checks: `flutter analyze` 10 old infos; `flutter test` 142/142; Android + iOS debug builds compile. No secrets added; no new permissions; packages MIT-licensed, pure Dart.
+
+### 2026-12-22 — Empty-group cleanup
+- `functions/group_cleanup.js`: Admin SDK deletes a group once `participants` is `[]` (trigger + daily sweep). Data that nobody can read any more (rules deny non-members) is no longer kept.
+- Abuse check: deletion needs an empty member list, which only the last member's own leave can produce. The admin-edit rule requires the admin to stay in `participants`; the leave rule lets each user remove only themself. Removed members already lose read access, so no one gains a new way to destroy data others can still see.
+- Guards: only ids matching `^g-[A-Za-z0-9]{20}$`; the doc is re-read and must still have `participants == []` (stale or replayed events can't delete a live group); direct chats are never touched (tested).
+- Logs: chat id and counts only, no content or uids. Trigger runs without retries (a failure is retried by the daily sweep, so no retry storm).
+- Cost/DoS: one invocation per chat update (most return immediately on the id/participants check); deletion work is bounded by what the group's members wrote.
+- Checks: emulator test 27/27 (`tool/emulator/functions/group_cleanup_test.mjs`, real rules-checked leaves). `node --check` on both files. ESLint can't run: `functions/` has no ESLint config (pre-existing). No secrets; no new permissions.
+
+### 2026-12-22 — Sensitive copy of the recovery key
+- Android (`MainActivity.kt`, method `copySensitive` on `krushchat/secure_screen`): `ClipData` with extra `android.content.extra.IS_SENSITIVE`=true (literal key; ignored below Android 13, where there is no preview). The 60 s in-app wipe still clears it.
+- iOS (`AppDelegate.swift`): `UIPasteboard.setItems` with `.localOnly` (not synced to other Apple devices) and `.expirationDate` 60 s. Before this, a copied key reached the user's Mac/iPad via Universal Clipboard and stayed on the phone if the app was killed before the in-app timer.
+- Dart (`SecureScreen.copySensitive`): falls back to a plain copy on a missing native side or error, so Copy never silently fails. Logs only the error type, never the text.
+- Limits: apps with clipboard access while in front, and keyboards with clipboard history, can still read it during the 60 s window; whether a keyboard honours the sensitive flag is up to the keyboard. Not tested on a real device.
+- Tests: `test/secure_screen_test.dart` +3 (native call carries text + 60 s and skips the plain copy; plain copy when native is missing or throws). Mutation-checked: removing the fallback fails the test. `flutter analyze` clean; `flutter test` 164/164; Android debug APK and iOS simulator builds pass.
+
+### 2026-12-22 — Push token retry
+- What changed: a failed push-token fetch at app start is retried in the session (backoff 15 s → 5 min cap, and on resume). Writes the same owner-only field (`users/{uid}/private/account.fcmToken`); rules unchanged.
+- Sign-out / deletion: `deleteLocalToken` resets the retry, which **stops** it (timer, resume hook and any fetch in flight) until the next explicit `saveToken()`. Fixed in the pre-release review: before, `reset()` only cleared state, so a resume during account deletion (user still signed in until `user.delete()`) fetched a new token and re-created the just-deleted private doc as an orphan.
+- Logs: only error types, never the token. Cost: a failed fetch is local/FCM only; at most one try per 5 min while the app runs. No new permissions, packages or listeners beyond one app-lifetime `AppLifecycleListener`.
+- Tests: `test/push_token_retry_test.dart` 9 (backoff timing and cap, resume, sign-out mid-fetch, reset, save error, queued offline write doesn't block the next account, refresh-stream token cancels the retry). Not tested on a real phone offline.
+
+### 2026-12-22 — Pre-release code review (branch `feature/release-blockers`)
+Fixed:
+- **Background push handler had no App Check** (`main.dart`): it runs in its own engine, so delivered receipts written there would fail once Firestore enforces App Check. Now calls `activateAppCheck()` after `Firebase.initializeApp()`.
+- **Push-token retry could re-create a deleted account's private doc** (`push_token_retry.dart`): `reset()` now stops all tries until `start()`. +2 tests (resume after reset writes nothing; reset during the fetch writes nothing), mutation-checked.
+- **Restore screen showed a typed recovery key in iOS recordings/mirroring**: the field shows dots while `SecureScreen.captured` is true, with "Hidden while your screen is recorded or shared." (No widget test: the screen needs a signed-in Firebase Auth mock.)
+Checks: `flutter analyze` clean; `flutter test` 175/175; Android debug APK and iOS simulator builds pass.
+
+### 2026-12-22 — Make another member admin
+- Rule `groupAdminTransferOk`: caller is the current admin and verified; `admin` is the only changed field; new admin is a string, not the caller, and in the current `participants`. Not combinable with rename/add/remove (each is a separate rule with its own field allow-list; `groupAdminEditOk` still forbids `admin`).
+- Effect is immediate everywhere the admin is checked live: rename/add/remove (`groupAdminEditOk`) and expense edit/delete (`isGroupAdmin()` reads the chat doc). The ex-admin keeps membership only.
+- Client: profile of the target read from the server first (deleted account → refused); transaction re-checks I'm still admin and they're still a member.
+- Edge: a legacy unverified member can be made admin; they can't use admin edits (rules require `verified()`) but can leave, which hands the role on. Accepted.
+- Tests: `rules_groups.mjs` +11 hand-over checks (non-admin self-promotion, non-admin promoting others, non-member target, combined with member change or rename, ex-admin can't take it back/rename/remove, ex-admin still reads, round trip). Mutation (drop the member check) caught. No new data collected; privacy policy and Data safety unchanged.
+
+### 2026-12-22 — Message formatting
+- Client-side rendering only. Symbols are part of the encrypted text; the server sees nothing new. No new data, permissions, packages or logging.
+- Received text is untrusted: output is plain text spans (no HTML, no tappable links, no images). Parsing is linear for unmatched symbols and nesting is capped at the four styles; hostile 15-40 k character inputs are covered by a timing test.
+- Reply quotes: symbols are stripped from my own decrypted copy; the replier's claimed quote is shown as received.
+- iOS keeps the system text menu, so Paste still works without a clipboard prompt.

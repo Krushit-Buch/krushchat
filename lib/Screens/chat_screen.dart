@@ -19,7 +19,10 @@ import 'package:krushchat/Services/user_service.dart';
 import 'package:krushchat/controllers/auth_controller.dart';
 import 'package:krushchat/theme/app_colors.dart';
 import 'package:krushchat/utils/log.dart';
+import 'package:krushchat/utils/message_format.dart';
 import 'package:krushchat/widgets/avatar_image.dart';
+import 'package:krushchat/widgets/chat/format_menu.dart';
+import 'package:krushchat/widgets/chat/formatted_text.dart';
 import 'package:krushchat/widgets/chat/message_actions_sheet.dart';
 import 'package:krushchat/widgets/chat/message_ticks.dart';
 import 'package:krushchat/widgets/chat/reaction_chips.dart';
@@ -941,7 +944,7 @@ class _ChatScreenState extends State<ChatScreen>
         id: messageId,
         senderId: senderId,
         name: _nameFor(senderId),
-        text: MessageBody.quoteOf(result.text ?? ''),
+        text: MessageBody.quoteOf(MessageFormat.plain(result.text ?? '')),
       );
     });
     _focusNode.requestFocus();
@@ -1053,25 +1056,11 @@ class _ChatScreenState extends State<ChatScreen>
                       ts,
                       Receipts.wrappedKeyFor(data, uid),
                     );
-                    return ListTile(
-                      title: Text(
-                        _nameFor(uid),
-                        style: TextStyle(color: colors.textPrimary),
-                      ),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          MessageTicks(
-                            state: state,
-                            color: colors.textSecondary,
-                          ),
-                          SizedBox(width: 6.w),
-                          Text(
-                            MessageTicks.labelFor(state),
-                            style: TextStyle(color: colors.textSecondary),
-                          ),
-                        ],
-                      ),
+                    return MessageInfoRow(
+                      name: _nameFor(uid),
+                      state: state,
+                      color: colors.textSecondary,
+                      nameColor: colors.textPrimary,
                     );
                   },
                 ),
@@ -1214,7 +1203,7 @@ class _ChatScreenState extends State<ChatScreen>
             ComposerBanner(
               icon: Icons.edit_rounded,
               title: 'Editing message',
-              text: _editing!.text,
+              text: MessageFormat.plain(_editing!.text),
               closeLabel: 'Cancel edit',
               colors: colors,
               onClose: _cancelEdit,
@@ -1223,6 +1212,22 @@ class _ChatScreenState extends State<ChatScreen>
         ],
       ),
     );
+  }
+
+  /// Stable callbacks: the iOS system menu re-opens when an item changes.
+  late final Map<InlineStyle, VoidCallback> _styleActions = {
+    for (final s in InlineStyle.values) s: () => _applyStyle(s),
+  };
+
+  void _applyStyle(InlineStyle style) {
+    ContextMenuController.removeAny();
+    final value = MessageFormat.toggle(_messageController.value, style);
+    if (value == null) return;
+    if (value.text.length > ChatService.maxMessageLength) {
+      _toast('No room for formatting. The message is at its maximum length.');
+      return;
+    }
+    _messageController.value = value;
   }
 
   Widget _buildInputRow(AppColors colors) {
@@ -1245,7 +1250,10 @@ class _ChatScreenState extends State<ChatScreen>
               maxLines: null,
               // Keyboard must not learn from private message text.
               enableIMEPersonalizedLearning: false,
+              contextMenuBuilder: (_, field) =>
+                  FormatMenu(field: field, actions: _styleActions),
               inputFormatters: [
+                ListContinuationFormatter(),
                 LengthLimitingTextInputFormatter(ChatService.maxMessageLength),
               ],
               keyboardType: TextInputType.multiline,
@@ -1577,7 +1585,9 @@ class _MessageBubbleState extends State<_MessageBubble> {
     }
     final cached = EncryptionService.instance.cachedResult(key);
     if (cached != null) {
-      if (cached.text != null) _quoteText = MessageBody.quoteOf(cached.text!);
+      if (cached.text != null) {
+        _quoteText = MessageBody.quoteOf(MessageFormat.plain(cached.text!));
+      }
       return;
     }
     EncryptionService.instance
@@ -1590,7 +1600,10 @@ class _MessageBubbleState extends State<_MessageBubble> {
         )
         .then((r) {
           if (!mounted || _quoteKey != key || r.text == null) return;
-          setState(() => _quoteText = MessageBody.quoteOf(r.text!));
+          setState(
+            () =>
+                _quoteText = MessageBody.quoteOf(MessageFormat.plain(r.text!)),
+          );
         });
   }
 
@@ -1948,7 +1961,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
                 onSent: isMe,
                 colors: colors,
               ),
-            Text(
+            FormattedText(
               result.text ?? '',
               style: TextStyle(color: baseColor, fontSize: 14.sp, height: 1.4),
             ),

@@ -170,7 +170,8 @@ class _ChatBackupScreenState extends State<ChatBackupScreen> {
           const BackupHeader(
             icon: Icons.shield_outlined,
             title: 'Chat backup is off',
-            body: 'Your messages can only be read with keys stored on this '
+            body:
+                'Your messages can only be read with keys stored on this '
                 'phone. If you lose it or reinstall KrushChat, your chats '
                 'can\'t be recovered.',
           ),
@@ -181,7 +182,8 @@ class _ChatBackupScreenState extends State<ChatBackupScreen> {
           ),
           SizedBox(height: AppTheme.spacingMd.h),
           const BackupNote(
-            text: 'Only an encrypted copy of your keys is stored. KrushChat '
+            text:
+                'Only an encrypted copy of your keys is stored. KrushChat '
                 'can\'t read it or your messages.',
           ),
         ];
@@ -203,9 +205,11 @@ class _ChatBackupScreenState extends State<ChatBackupScreen> {
                 borderRadius: BorderRadius.circular(AppTheme.radiusLg),
               ),
             ),
-            child: Text(s.method == KeyBackupMethod.passphrase
-                ? 'Change passphrase or switch to a recovery key'
-                : 'Get a new recovery key or use a passphrase'),
+            child: Text(
+              s.method == KeyBackupMethod.passphrase
+                  ? 'Change passphrase or switch to a recovery key'
+                  : 'Get a new recovery key or use a passphrase',
+            ),
           ),
           SizedBox(height: AppTheme.spacingSm.h),
           BackupTextButton(
@@ -222,10 +226,10 @@ class _ChatBackupScreenState extends State<ChatBackupScreen> {
             title: 'Backup needs attention',
             body: s.canUpdate
                 ? 'Your backup is missing this device\'s latest key. Update '
-                    'it so new messages stay recoverable.'
+                      'it so new messages stay recoverable.'
                 : 'Your backup was made on another device or before this one '
-                    'got its key. Restore it to unlock older messages here and '
-                    'add this device\'s key to it.',
+                      'got its key. Restore it to unlock older messages here and '
+                      'add this device\'s key to it.',
           ),
           SizedBox(height: AppTheme.spacingLg.h),
           if (s.canUpdate)
@@ -260,10 +264,11 @@ class _ChatBackupScreenState extends State<ChatBackupScreen> {
           BackupHeader(
             icon: Icons.system_update_rounded,
             title: 'Update KrushChat',
-            body: 'Your chat backup was made with a newer version of '
+            body:
+                'Your chat backup was made with a newer version of '
                 'KrushChat. Update the app to manage it.'
                 '${s.updatedAt == null ? '' : ' Last updated '
-                    '${formatBackupDate(s.updatedAt!)}.'}',
+                          '${formatBackupDate(s.updatedAt!)}.'}',
           ),
         ];
     }
@@ -273,8 +278,9 @@ class _ChatBackupScreenState extends State<ChatBackupScreen> {
     final how = s.method == KeyBackupMethod.passphrase
         ? 'your passphrase'
         : 'your recovery key';
-    final when =
-        s.updatedAt == null ? '' : ' Last updated ${formatBackupDate(s.updatedAt!)}.';
+    final when = s.updatedAt == null
+        ? ''
+        : ' Last updated ${formatBackupDate(s.updatedAt!)}.';
     return 'Your encryption keys are backed up and protected with $how.$when';
   }
 }

@@ -47,7 +47,14 @@ class EmailVerificationService {
   /// or 0 if the account turned out to be verified already.
   static Future<int> sendCode() async {
     try {
-      final result = await _functions.httpsCallable('sendEmailCode').call();
+      // Single-use App Check token: the server consumes it (replay
+      // protection), so a captured request can't be resent to send mail.
+      final result = await _functions
+          .httpsCallable(
+            'sendEmailCode',
+            options: HttpsCallableOptions(limitedUseAppCheckToken: true),
+          )
+          .call();
       final raw = result.data;
       final data = raw is Map ? raw : const {};
       if (data['status'] == 'already-verified') return 0;
@@ -139,7 +146,12 @@ class EmailVerificationService {
       );
     }
     if (e.code == 'unauthenticated') {
-      return const EmailCodeException('Your session ended. Sign in again.');
+      // Our own "signed out" carries a reason (handled above). A bare one is
+      // the platform rejecting the App Check or ID token.
+      return const EmailCodeException(
+        'Couldn\'t verify this app. Update KrushChat from the store and try '
+        'again. If it keeps happening, sign out and back in.',
+      );
     }
     return const EmailCodeException('Something went wrong. Try again.');
   }
