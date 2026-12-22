@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
+import 'package:krushchat/Screens/Expenses/expenses_screen.dart';
 import 'package:krushchat/Screens/Groups/group_info_screen.dart';
 import 'package:krushchat/Services/chat_service.dart';
 import 'package:krushchat/Services/encryption_service.dart';
@@ -339,6 +340,30 @@ class _ChatScreenState extends State<ChatScreen>
         });
   }
 
+  String get _chatTitle => _isGroup
+      ? (_groupTitle ?? GroupService.fallbackTitle)
+      : widget.otherUser!.username;
+
+  void _openExpenses({String? entryId}) {
+    if (_removed) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    Get.to(
+      () => ExpensesScreen(
+        chatId: _chatId,
+        chatTitle: _chatTitle,
+        openEntryId: entryId,
+      ),
+      transition: Transition.rightToLeft,
+    );
+  }
+
+  Widget _expensesAction() => IconButton(
+    tooltip: 'Expenses',
+    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+    icon: const Icon(Icons.receipt_long_rounded, color: Colors.white),
+    onPressed: () => _openExpenses(),
+  );
+
   void _openGroupInfo() {
     FocusManager.instance.primaryFocus?.unfocus();
     Get.to(
@@ -493,7 +518,8 @@ class _ChatScreenState extends State<ChatScreen>
                     ],
                   ),
                 ),
-                SizedBox(width: 8.w),
+                _expensesAction(),
+                SizedBox(width: 4.w),
               ],
             );
           },
@@ -584,7 +610,8 @@ class _ChatScreenState extends State<ChatScreen>
                 ),
               ),
             ),
-            SizedBox(width: 8.w),
+            if (!_removed) _expensesAction(),
+            SizedBox(width: _removed ? 8.w : 4.w),
           ],
         ),
       ),
@@ -785,6 +812,9 @@ class _ChatScreenState extends State<ChatScreen>
                       _startReply(docs[index].id, data, result),
                   onRemoveReaction: () => _react(docs[index].id, data, null),
                   onShowReactions: _showReactions,
+                  onOpenExpense: _removed
+                      ? null
+                      : (id) => _openExpenses(entryId: id),
                 ),
               ],
             );
@@ -826,7 +856,8 @@ class _ChatScreenState extends State<ChatScreen>
     final colors = Theme.of(context).extension<AppColors>()!;
     FocusManager.instance.primaryFocus?.unfocus();
     final deleted = data['deleted'] == true;
-    final readable = !deleted && result != null && result.isOk;
+    final notice = result?.expense != null;
+    final readable = !deleted && result != null && result.isOk && !notice;
     final active = !_removed;
     final isMe = data['senderId'] == _currentUserUid;
     final choice = await showMessageActions(
@@ -839,7 +870,8 @@ class _ChatScreenState extends State<ChatScreen>
       canReply: readable && active,
       canCopy: readable,
       canEdit: readable && active && ChatService.canEdit(data, _currentUserUid),
-      canInfo: _isGroup && isMe && !deleted && data['timestamp'] != null,
+      canInfo:
+          _isGroup && isMe && !deleted && !notice && data['timestamp'] != null,
     );
     if (choice == null || !mounted) return;
     switch (choice.action) {
@@ -855,7 +887,7 @@ class _ChatScreenState extends State<ChatScreen>
       case MessageAction.info:
         _showInfo(data);
       case MessageAction.delete:
-        await _delete(messageId, data);
+        await _delete(messageId, data, forMeOnly: notice);
     }
   }
 
@@ -931,13 +963,19 @@ class _ChatScreenState extends State<ChatScreen>
     _messageController.clear();
   }
 
-  Future<void> _delete(String messageId, Map<String, dynamic> data) async {
+  Future<void> _delete(
+    String messageId,
+    Map<String, dynamic> data, {
+    bool forMeOnly = false,
+  }) async {
     final colors = Theme.of(context).extension<AppColors>()!;
     final choice = await confirmDelete(
       context,
       colors: colors,
       canForEveryone:
-          !_removed && ChatService.canDeleteForEveryone(data, _currentUserUid),
+          !forMeOnly &&
+          !_removed &&
+          ChatService.canDeleteForEveryone(data, _currentUserUid),
     );
     if (choice == null || !mounted) return;
     if (_editing?.id == messageId) _cancelEdit();
@@ -1441,6 +1479,9 @@ class _MessageBubble extends StatefulWidget {
   final VoidCallback onRemoveReaction;
   final void Function(Map<String, String> reactions) onShowReactions;
 
+  /// Opens an expense from its chat notice; null when read-only.
+  final void Function(String entryId)? onOpenExpense;
+
   const _MessageBubble({
     super.key,
     required this.data,
@@ -1460,6 +1501,7 @@ class _MessageBubble extends StatefulWidget {
     required this.onReply,
     required this.onRemoveReaction,
     required this.onShowReactions,
+    this.onOpenExpense,
   });
 
   @override
@@ -1516,6 +1558,8 @@ class _MessageBubbleState extends State<_MessageBubble> {
         )
         .then((r) {
           _result = r;
+          // Expense notices render as a card, not a bubble.
+          if (r.expense != null && mounted) setState(() {});
           return r;
         });
   }
@@ -1615,6 +1659,11 @@ class _MessageBubbleState extends State<_MessageBubble> {
     final sender = widget.sender;
     final ts = (data['timestamp'] as Timestamp?) ?? Timestamp.now();
     final timeStr = _formatTime(ts);
+    final known =
+        _result ?? EncryptionService.instance.cachedResult(widget.cacheId);
+    if (!_deleted && known != null && known.isOk && known.expense != null) {
+      return _noticeCard(known, colors, timeStr);
+    }
     final bool isEncrypted = data['encrypted'] == true && !_deleted;
     final edited = data['editedAt'] != null && !_deleted;
     final metaColor = isMe ? Colors.white.withAlpha(170) : colors.textSecondary;
@@ -1906,6 +1955,84 @@ class _MessageBubbleState extends State<_MessageBubble> {
           ],
         );
       },
+    );
+  }
+
+  /// Expense notice: a centred system card that opens the expense. No
+  /// reply/edit/reactions; long-press offers only "Delete for me".
+  Widget _noticeCard(DecryptResult r, AppColors colors, String time) {
+    final who = widget.isMe ? 'You' : widget.sender.username;
+    final t = (r.text ?? '').trim();
+    final text = t.isEmpty
+        ? '$who changed an expense'
+        : '$who ${t[0].toLowerCase()}${t.substring(1)}';
+    final open = widget.onOpenExpense;
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: 6.h),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: MediaQuery.of(context).size.width * 0.85,
+          ),
+          child: Semantics(
+            button: open != null,
+            label:
+                'Expense update: $text, $time.'
+                '${open != null ? ' Opens the expense.' : ''}',
+            excludeSemantics: true,
+            child: Material(
+              color: colors.surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12.r),
+                side: BorderSide(color: colors.brandTeal.withAlpha(60)),
+              ),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12.r),
+                onTap: open == null ? null : () => open(r.expense!.id),
+                onLongPress: () => widget.onActions(r, const {}),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: 12.w,
+                      vertical: 8.h,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.receipt_long_rounded,
+                          size: 18.r,
+                          color: colors.brandTeal,
+                        ),
+                        SizedBox(width: 8.w),
+                        Flexible(
+                          child: Text(
+                            text,
+                            style: TextStyle(
+                              fontSize: 13.sp,
+                              color: colors.textPrimary,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                        SizedBox(width: 8.w),
+                        Text(
+                          time,
+                          style: TextStyle(
+                            fontSize: 10.sp,
+                            color: colors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 

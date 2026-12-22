@@ -14,6 +14,7 @@ import 'package:krushchat/Services/key_backup_service.dart';
 import 'package:krushchat/Services/notification_service.dart';
 import 'package:krushchat/Services/user_service.dart';
 import 'package:krushchat/controllers/onboarding_controller.dart';
+import 'package:krushchat/utils/emulator.dart';
 import 'package:krushchat/utils/log.dart';
 
 /// Sign-in held before this device creates an E2EE key.
@@ -29,6 +30,12 @@ enum KeyRestoreGate {
 
 class AuthController extends GetxController {
   static AuthController get to => Get.find<AuthController>();
+
+  /// Longest the splash waits for the server during sign-in setup, shared
+  /// by all steps. Firestore write futures only finish when the server
+  /// acknowledges them, so offline they would never finish. Queued writes
+  /// survive the timeout and are sent once back online.
+  static const Duration _setupBudget = Duration(seconds: 10);
 
   final FirebaseAuth _auth = FirebaseAuth.instance;
   final GetStorage _box = GetStorage();
@@ -201,11 +208,16 @@ class AuthController extends GetxController {
       // Make sure Firestore has the new auth token before the first write.
       if (fresh) await user.getIdToken(true);
 
-      final profileExisted = await UserService.ensureProfile(
-        user,
-        preferredName: pendingName,
+      final deadline = DateTime.now().add(_setupBudget);
+      final existed = await _withinBudget(
+        UserService.ensureProfile(user, preferredName: pendingName),
+        deadline,
+        'profile',
       );
-      if (!profileExisted) OnboardingController.markPending(user.uid);
+      if (generation != _authGeneration) return;
+      if (existed == false) OnboardingController.markPending(user.uid);
+      // Unknown (no server reply): no legacy onboarding backfill below.
+      final profileExisted = existed ?? false;
 
       // No key on this device yet: offer the chat backup before creating
       // one. Devices that have a key skip this without a network call.
@@ -224,10 +236,13 @@ class AuthController extends GetxController {
       keyRestore.value = KeyRestoreGate.none;
       _heldFresh = false;
       _heldUsername = null;
-      await EncryptionService.instance.initKeyPair(
-        user.uid,
-        allowGenerate: true,
+      // Loads or creates the key locally, then publishes it (server).
+      await _withinBudget(
+        EncryptionService.instance.initKeyPair(user.uid, allowGenerate: true),
+        deadline,
+        'key setup',
       );
+      if (generation != _authGeneration) return;
       if (EncryptionService.instance.myPublicKeyHex == null) {
         // Secure storage failed; sending shows "keys not ready". Keep the
         // skip choice so the next sign-in run doesn't ask again.
@@ -237,10 +252,19 @@ class AuthController extends GetxController {
       }
       unawaited(KeyBackupService.retryPending(user.uid));
 
-      final private = await UserService.readPrivate(user.uid) ?? {};
+      final (:data, :fromServer) = await _readPrivate(user.uid, deadline);
+      final private = data;
       if (generation != _authGeneration) return;
 
       final remoteDone = private['onboardingDone'] == true;
+      // No server reply (offline start, e.g. after a reinstall that kept the
+      // sign-in): signing in needs the network, so this account already went
+      // through setup online. Don't show onboarding again unless this device
+      // knows it was left unfinished.
+      final assumedDone =
+          !remoteDone &&
+          !fromServer &&
+          !OnboardingController.isPending(user.uid);
       // Accounts set up before the server flag existed have a profile but no
       // flag. Treat them as onboarded unless this device created the profile
       // and the user hasn't finished onboarding yet.
@@ -260,18 +284,23 @@ class AuthController extends GetxController {
         );
       }
       isOnboardingDone.value =
-          remoteDone || legacyDone || OnboardingController.isDone(user.uid);
+          remoteDone ||
+          legacyDone ||
+          assumedDone ||
+          OnboardingController.isDone(user.uid);
 
       final stillSignedIn = await _initSession(
         user,
         generation: generation,
         fresh: fresh,
         remoteSessionId: private['currentSessionId'] as String?,
+        remoteKnown: fromServer,
+        deadline: deadline,
       );
       if (!stillSignedIn || generation != _authGeneration) return;
 
       _listenPublicProfile(user.uid);
-      await NotificationService.saveToken();
+      await _withinBudget(NotificationService.saveToken(), deadline, 'push');
     } catch (e) {
       logDebug('Auth setup error (${e.runtimeType})');
     } finally {
@@ -300,13 +329,22 @@ class AuthController extends GetxController {
       'user-disabled',
       'user-token-expired',
       'invalid-user-token',
+      // Emulator only: after an emulator reset its refresh-token endpoint
+      // answers INVALID_REFRESH_TOKEN, which the iOS SDK reports as
+      // internal-error, so the stale session could never get a token.
+      // Production reports a deleted account as user-not-found.
+      if (useEmulator) 'internal-error',
     };
     if (code != 'user-not-found' && !signOutOnly.contains(code)) return false;
 
-    // Never act for a user that is no longer the current one.
-    if (generation != _authGeneration || _auth.currentUser?.uid != user.uid) {
-      return true;
-    }
+    // Never act for another account that signed in meanwhile.
+    final current = _auth.currentUser;
+    if (current != null && current.uid != user.uid) return true;
+    // The SDK signs out by itself on these errors, so a newer auth event
+    // (signed out) may already have run its cleanup. A deleted account
+    // still needs its local data wiped.
+    final alreadyHandled = current == null || generation != _authGeneration;
+    if (alreadyHandled && code != 'user-not-found') return true;
     logDebug('Account unavailable ($code); signing out.');
     if (code == 'user-not-found') {
       await AccountDeletionService.handleRemoteDeletion(user.uid);
@@ -324,6 +362,8 @@ class AuthController extends GetxController {
     required int generation,
     required bool fresh,
     required String? remoteSessionId,
+    required bool remoteKnown,
+    required DateTime deadline,
   }) async {
     final storageKey = 'session_${user.uid}';
     final storedId = _box.read<String>(storageKey);
@@ -331,20 +371,34 @@ class AuthController extends GetxController {
     if (fresh || storedId == null) {
       // New interactive sign-in: this device becomes the active one.
       // Server first: if this write fails, the old local id stays valid.
+      // No reply in time: the write stays queued and lands later, so the new
+      // id is still the one the server will hold.
       final newId = _newSessionId();
-      await UserService.privateDoc(
-        user.uid,
-      ).set({'currentSessionId': newId}, SetOptions(merge: true));
+      await _withinBudget(
+        UserService.privateDoc(
+          user.uid,
+        ).set({'currentSessionId': newId}, SetOptions(merge: true)),
+        deadline,
+        'session',
+      );
+      if (generation != _authGeneration) return false;
       _localSessionId = newId;
       await _box.write(storageKey, newId);
     } else {
       // Restored session: never overwrite the server value, otherwise a stale
       // device coming back online would kick out the newer one.
       _localSessionId = storedId;
-      if (remoteSessionId == null) {
-        await UserService.privateDoc(
-          user.uid,
-        ).set({'currentSessionId': _localSessionId}, SetOptions(merge: true));
+      // Only claim the session when the server really has none. Without a
+      // server reply the write would queue and could later overwrite a newer
+      // device's session; the listener below settles it once online.
+      if (remoteSessionId == null && remoteKnown) {
+        await _withinBudget(
+          UserService.privateDoc(
+            user.uid,
+          ).set({'currentSessionId': _localSessionId}, SetOptions(merge: true)),
+          deadline,
+          'session',
+        );
       } else if (remoteSessionId != storedId) {
         await forceLogoutSingleDevice();
         return false;
@@ -374,6 +428,57 @@ class AuthController extends GetxController {
           logDebug('Session listener error (${e.runtimeType})'),
     );
     return true;
+  }
+
+  /// Waits for a setup step until [deadline] at most. Returns null if it
+  /// took longer or failed as offline (`unavailable`); a step that timed out
+  /// keeps running (Firestore sends queued writes once online) and a later
+  /// error from it is dropped. Other errors are rethrown.
+  static Future<T?> _withinBudget<T>(
+    Future<T> step,
+    DateTime deadline,
+    String name,
+  ) async {
+    var left = deadline.difference(DateTime.now());
+    // Past the deadline (offline): still give quick local work a moment.
+    if (left < const Duration(milliseconds: 500)) {
+      left = const Duration(milliseconds: 500);
+    }
+    try {
+      return await step.timeout(left);
+    } on TimeoutException {
+      logDebug('Setup: no server reply ($name); continuing');
+      return null;
+    } on FirebaseException catch (e) {
+      // Offline and not in the local cache: same as no reply.
+      if (e.code != 'unavailable') rethrow;
+      logDebug('Setup: offline ($name); continuing');
+      return null;
+    }
+  }
+
+  /// The private profile doc, from the server or, without a reply in time,
+  /// from the offline cache. Empty if neither has it.
+  /// The private profile, from the server when it replies in time, else
+  /// from the local cache (`fromServer` false, possibly empty).
+  static Future<({Map<String, dynamic> data, bool fromServer})> _readPrivate(
+    String uid,
+    DateTime deadline,
+  ) async {
+    final snap = await _withinBudget(
+      UserService.privateDoc(uid).get(const GetOptions(source: Source.server)),
+      deadline,
+      'private profile',
+    );
+    if (snap != null) return (data: snap.data() ?? {}, fromServer: true);
+    try {
+      final cached = await UserService.privateDoc(
+        uid,
+      ).get(const GetOptions(source: Source.cache));
+      return (data: cached.data() ?? <String, dynamic>{}, fromServer: false);
+    } catch (_) {
+      return (data: <String, dynamic>{}, fromServer: false);
+    }
   }
 
   void _listenPublicProfile(String uid) {

@@ -55,4 +55,35 @@ void main() {
     expect(body.text, typed);
     expect(body.reply, isNull);
   });
+
+  group('expense notices', () {
+    test('round-trip keeps the entry id and op', () {
+      const body = MessageBody(
+        'Added Dinner · ₹1,200.00',
+        expense: ExpenseRef(id: 'abc123', op: ExpenseRef.added),
+      );
+      final back = MessageBody.decode(body.encode())!;
+      expect(back.text, 'Added Dinner · ₹1,200.00');
+      expect(back.expense!.id, 'abc123');
+      expect(back.expense!.op, 'a');
+      expect(back.reply, isNull);
+    });
+
+    test('malformed notice drops only the notice', () {
+      for (final x in [
+        '{"id":"abc","o":"z"}',
+        '{"id":"a/b","o":"a"}',
+        '{"o":"a"}',
+        '"x"',
+      ]) {
+        final back = MessageBody.decode('{"t":"hi","x":$x}')!;
+        expect(back.text, 'hi');
+        expect(back.expense, isNull, reason: x);
+      }
+    });
+
+    test('plain messages have no notice', () {
+      expect(MessageBody.decode('{"t":"hi"}')!.expense, isNull);
+    });
+  });
 }

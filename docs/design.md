@@ -41,3 +41,38 @@ Base design system: `theme/` (AppColors extension, light/dark themes, ThemeContr
 - **Edited**: italic "edited" before the time. **Deleted**: block icon + italic "You deleted this message" / "This message was deleted", no lock icon, no ticks.
 - **Reaction chips** (`reaction_chips.dart`): under the bubble, emoji + count, mine with a teal border; min 36×28 visual, Semantics labels say whose and what tapping does.
 - **Typing**: italic white subtitle in the app bar ("typing…", "Ann is typing…"); replaces the member count in groups.
+
+## Expense tracker (v0.2 step 5, built 2026-12-22, ui-ux-pro-max checklist)
+- **Colour tokens:** add `positive` (owed to you) and `negative` (you owe) to `AppColors`, light and dark values each ≥ 4.5:1 on `surface` (check at build). Never colour alone: always a word ("owes", "is owed", "you lent", "you borrowed", "settled up") and an icon (arrow_downward = owed to you, arrow_upward = you owe, check_circle = settled).
+- **Numbers:** locale-aware currency format (`intl` `NumberFormat.currency`, Indian grouping for en_IN), always 2 decimals, tabular figures in every amount column. Screen reader reads full amounts ("₹1,200.00").
+- **Entry:** chat app bar action `receipt_long`, tooltip/label "Expenses", 48 dp, groups and 1:1. Group info: "Expenses" row with the current balance as subtitle. Hidden when removed/left.
+- **Expenses screen:** teal app bar "Expenses" + chat name subtitle.
+  - Summary card: "Your balance", large amount, status line with icon + words ("You're owed ₹900.00" / "You owe ₹450.00" / "All settled up"), one Semantics label.
+  - Tabs "Activity" | "Balances" (TabBar under the card, tap only, no swipe — avoids gesture clash with back).
+  - Activity: month headers; rows (≥ 64 dp) with icon tile (receipt / swap_horiz for payments), title = description or "Bob paid Alice", subtitle "Alice paid ₹1,200.00 · 12 Dec", trailing my effect in two lines ("you lent" / "₹900.00"; "you borrowed" / "₹300.00"; "not involved" in secondary text). Deleted: italic "Deleted by Alice", no amount effect. Invalid: warning icon + "Couldn't verify this entry". Virtualized list.
+  - Balances: member rows (avatar, name, "owes ₹450.00" / "is owed ₹900.00" / "settled up"; "Former member" label for people who left). Section "Suggested payments": "Bob pays Alice ₹450.00" + outlined "Record" (48 dp). Text button "Record another payment".
+  - Primary action: extended FAB "Add expense"; list gets bottom padding so the FAB never covers the last row.
+  - States: skeleton rows while loading; empty ("No expenses yet" + "Add what you spend together. Everyone here sees the same balances. Amounts are end-to-end encrypted." + Add button); error with Retry; offline banner "You're offline. You can view expenses but not change them." (Add disabled with that reason); key-change banner as in chat; "Waiting for another member to open Expenses so you can read the ledger on this phone." when I have no valid wrap.
+- **Currency sheet (first use):** modal bottom sheet, title "Choose a currency", radio list (code + name + symbol), device-locale currency preselected if supported, note "Everyone in this chat uses it. You can't change it later.", "Continue".
+- **Add / edit expense:** full screen, close (X, tooltip "Close") + title "Add expense" / "Edit expense"; one primary: full-width "Save" at the bottom (spinner while saving, back blocked while saving; "Discard changes?" dialog on back with edits).
+  - Amount: large field, currency symbol prefix, decimal keyboard, label "Amount", max 2 decimals, parsed from the string to minor units (no doubles); errors under the field ("Enter an amount above ₹0.00", "Maximum is ₹1,00,00,000.00").
+  - Description: label, 60-char counter, required.
+  - "Paid by" row → bottom sheet radio list of members (default "You"). "Date" row → date picker (default today, no more than tomorrow).
+  - Split: SegmentedButton "Equally" | "Exact amounts".
+    - Equally: checkbox rows per member (full-row tap) with live share "₹400.00"; "Select all" toggle; error if none selected.
+    - Exact: one labelled amount field per member (label = name); sticky footer status with icon + words: "₹200.00 left to assign" / "₹50.00 too much" / "Adds up" (live region, polite). Save disabled until it adds up; reason shown next to the button.
+  - Note with lock icon: "Only people in this chat can see this."
+- **Expense detail:** large amount, description, "Paid by Alice · 12 Dec 2026", "Added by Bob", "Edited by Alice · 13 Dec" when edited; split list (name + share, "You" first). Creator/admin: Edit icon (tooltip "Edit expense") in the app bar and a red text "Delete expense" at the bottom, separated; confirm dialog "Delete this expense? Balances change for everyone and a notice is posted in the chat." Cancel first.
+- **Record payment sheet:** drag handle, "Record a payment", From / To pickers (can't be the same, inline error), amount (prefilled from a suggestion), date, note "This only records a payment made outside KrushChat.", "Record payment" button.
+- **Chat notice:** centred system card, not a bubble (max width 85%), receipt icon, text "Alice added Dinner · ₹1,200.00" / "Alice edited…" / "Alice deleted…", time; whole card is a button (Semantics "Expense update: … Opens the expense"). No reply/edit/reactions on notices; long-press offers only "Delete for me".
+- **Leave / remove warning:** when the balance isn't zero the existing confirm dialog adds a line with icon + words ("You still owe ₹450.00 in this chat." / "Bob is owed ₹900.00.") and "Expenses stay in the chat; they'll show as a former member." Destructive button text stays "Leave group" / "Remove".
+
+### As built (2026-12-22)
+- Tokens: `AppColors.positive` / `negative` (light 0xFF137333 / 0xFFC5221F, dark 0xFF81C995 / 0xFFF28B82, all ≥5.8:1). Owe/owed always pairs colour with an arrow icon and words.
+- Split control: three segments "Equally / Amounts / Percent" ("Amounts" reads as "Exact amounts" to screen readers; no check icon so the labels fit at 375 pt).
+- Percent split: one field per person with a `%` suffix, pre-filled with even percentages for the selected people; each field shows its ₹ share once the total is 100%. Status: "Adds up to 100%" / "x% left to assign" / "x% too much" / "Fix the percentages above". Detail screen: "Split by percentage", rows "Alice · 30%   ₹300.00".
+- Payment edit: pencil in the payment detail app bar opens the same sheet titled "Edit payment" with Save; unchanged values don't write.
+- Exact split: switching from Equally pre-fills the fields with the equal shares; live status "left to assign" / "too much" / "Adds up" / "Enter the total first" / "Fix the amounts above".
+- Locked state (this phone has no key yet): balance card shows "—" + lock + "Can't show your balance until this phone can read every entry"; rows say "Locked entry · waiting for key" in neutral grey (red is kept for entries that fail verification). Group info row: "Balance not available on this phone yet"; leave warning omitted.
+- Copy: "you" lower-case mid-sentence ("Bob paid you", "Deleted by you").
+

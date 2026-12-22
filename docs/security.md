@@ -309,3 +309,35 @@ Open / accepted:
 - Data: `k` is the reader's public key, already public in `users/{uid}`. No new personal data; readable by chat members only (existing receipt read rule).
 - Rules: `k` must be 64 lowercase hex, `kr` a timestamp ≤ `r`; both optional so older builds' receipts stay valid. A client can misreport its own `k`/`kr`, but it could already misreport its own read state; no effect on others' data or on encryption.
 - Edge cases (accepted, documented): a later backup restore that brings the old key back as retired still shows delivered for those messages; a second key change moves `kr` to the old `r`, so messages undecryptable under the middle key then show read.
+
+### 2026-12-22 — Expense tracker design review (spec)
+- Confidentiality: descriptions, amounts, payer and splits encrypted under a per-chat, per-epoch ledger key; LK wrapped per member (X25519 + HKDF + AES-GCM), with a commitment so a member can't hand someone a different key undetected. Entry AAD binds chat, entry id, epoch and creator.
+- Removal: epoch rotates on the next write after a member leaves/is removed, so they can't read later entries even with server collusion. Rules also stop removed members reading.
+- Server sees: entry count and timing, creator/editor uids, currency, epoch numbers.
+- Integrity limits (accepted): rules can't validate encrypted amounts; clients validate every entry and flag invalid ones. A member can add misleading but valid entries (attributed to them, visible to all, chat notice posted). Edit/delete limited to creator + admin by rules.
+- Wrap overwrite: rules allow replacing a wrap only when it's missing or its `pk` no longer matches the member's published key, and the new `pk` must match it — valid wraps can't be overwritten.
+- Account deletion keeps the user's entries (encrypted, uid only) — must be disclosed in the privacy policy and deletion page before release.
+- To check at build: no amounts/descriptions in logs or notification bodies; `ledger_crypto` unit tests (commitment, AAD binding, tamper); rules emulator script `tool/emulator/rules/rules_expenses.mjs`.
+
+### 2026-12-22 — Expense tracker build review
+- `flutter analyze`: no issues in new code (10 old infos elsewhere). `flutter test` 117/117 (ledger, ledger_crypto, ledger_snapshot, message_body notices). Rules emulator: `rules_expenses.mjs` 72/72, regressions `rules_groups.mjs` 69/69, `rules_step4.mjs` 73/73.
+- Server contents checked on the emulator after add/edit/pay/delete: expense docs hold only `by, e, iv, ct, t` (+`u, ub, del`); no description/amount; notices are v3 messages with per-member wraps; chat doc `lastMsg`/`meta` ciphertext only. FCM body stays generic ("New message"/"New group message").
+- Logs: ledger code logs exception types/codes only. No secrets in new files. All stream subscriptions and text controllers disposed.
+- Cross-member test: Bob on a new key could not read (locked), Alice accepted the key change, heal re-wrapped LK to Bob's new key (`lw` path through rules), Bob then decrypted Alice's entries. Wraps never written for unacknowledged keys.
+- Fixed during review: balances showed "₹0.00 · All settled up" while entries were locked (misleading, could hide a debt) → locked/failed split, balances hidden until known.
+- Residual: epoch rotation now verified on the emulator (see polish review below); `bk` writer-key pin skipped (commitment binds LK); decrypted entries live in memory only (Firestore offline cache holds ciphertext).
+
+### 2026-12-22 — Expense polish review (percent split, payment edit, rotation test)
+- Percent split: percentages live only inside the encrypted entry. Shares must equal the deterministic `percentSplit` of the stored percentages, so a member can't store percentages that disagree with the amounts; tampered entries fail validation on every phone (unit-tested). No new server-visible fields.
+- Payment edit: same `edit` transaction as expenses (creator + admin only, by rules); notice text is E2EE like other notices.
+- Rotation verified on the emulator: admin removed Carol (owing ₹200, warning shown); next write created epoch 2 wrapped for Bob + Alice only; new entry carries `e=2`; Carol's own token gets 403 on `ledgerKeys/1`, `ledgerKeys/2`, `ledger/state` and the expenses list. Server docs hold `by, ct, e, iv, t (+u, ub)` only.
+- Checks: `flutter analyze` 10 old infos, 0 new; `flutter test` 125/125; rules `rules_expenses` 72/72, `rules_groups` 69/69, `rules_step4` 73/73. New controllers disposed; logs carry exception types only.
+- Found (not expense code): after the emulator was reset, the app stuck on the splash with a stale signed-in session (Firestore streams kept failing with "internal error"; `_accountGone` didn't sign out). Worked around by recreating the account in the emulator. Root cause not confirmed; the production analogue is an account deleted elsewhere while a device is signed in. Logged in `project_context.md` → Known issues.
+  - Fixed 2026-12-22. On `user-not-found` the iOS SDK had already signed out, so `_accountGone`'s guard returned before the local key wipe. The wipe now runs whenever the account is gone, unless a different account is signed in. Effect: a deleted account's E2EE keys are reliably removed from the device (before, they could stay). The hang itself was Firestore write acks awaited during setup; these are now bounded (10 s shared), and queued writes still go out once online. Emulator builds only: `internal-error` from `reload()` = sign out (keys kept). Release builds unchanged for that code.
+
+### 2026-12-22 — Offline start: onboarding and session claim
+- The private profile is read from the server explicitly; without a reply the app uses the cache and marks the result as unknown.
+- Unknown: the device does not write `currentSessionId` (a queued write could later replace a newer device's session and sign it out). The session listener still signs this device out once the server shows another session.
+- Unknown: onboarding is treated as done unless this device marked it unfinished. No security impact; it only decides which screen shows.
+- Checks: `flutter analyze` 10 old infos; `flutter test` 125/125. Not run on a device or simulator (owner request).
+

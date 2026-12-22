@@ -26,3 +26,8 @@ Last updated: 2026-12-22. Policy items are **not verified against current Play C
 ## Decision: message metadata (2026-12-22)
 
 Declared: **Messages → Other in-app messages** — collected, not shared, not ephemeral, required, purpose App functionality. Reason: the server holds message metadata in plaintext (sender, recipients, timestamps, chat membership = who talks to whom and how often). Google's definitions (answer 10787469, checked 2026-12-22): "Other in-app messages: … instant messages or chat content"; SMS includes "sender, recipients"; Contacts includes "social graph information like … contact recency, contact frequency". The E2EE exemption covers encrypted content only, so relying on it for metadata was risky; over-declaring costs little. Owner decision.
+
+## Expense tracker (v0.2 step 5)
+- Data safety, decided 2026-12-22 (owner): declare **Financial info → Other financial info** — collected, not shared, not ephemeral, optional (only if the user uses Expenses), purpose App functionality, encrypted in transit. Covers the amounts, splits and payment records users type (end-to-end encrypted; no bank/card data). Same conservative reasoning as message metadata. Enter it in Play Console when filling the Data safety form. No new permissions.
+- Privacy policy + deletion page: done locally 2026-12-22 (shared expenses under "Messages and chats", retention under "What is kept" on both pages). Deploy with hosting.
+- Payments are records only (no money movement, no payment SDK), so no financial-services policy applies.
