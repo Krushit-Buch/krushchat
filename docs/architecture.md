@@ -124,7 +124,7 @@ Blaze plan: yes (budget alert $5). Build order, one branch each:
 2. Encryption key backup (`feature/key-backup`) — recovery key (32 chars, 160 bits) or passphrase (≥12 chars); server stores only the encrypted keyring. See Key backup below.
 3. Chat model v3 + groups (cap 32 members). 1:1 becomes a 2-member chat. Messages fan-out encrypted per member with existing X25519 keys. Group title encrypted. Creator = admin.
 4. Message features: ticks (sent/delivered/read), reply, edit (15 min), delete for me / for everyone (48 h), reactions (encrypted), typing (Firestore, ≤1 write/3 s — changed from Realtime Database on 2026-12-20). Built, see below.
-5. Group expense tracker: integer paise, equal or selected-member split, balances, settle-up, encrypted payloads, one currency per group.
+5. Expense tracker (groups and 1:1): integer minor units, equal or exact split, balances, settle-up suggestions, chat notices, ledger key per epoch, one currency per chat. Spec: Expense tracker section below.
 
 ## Email verification (v0.2 step 1)
 Goal: no profile, search visibility or messaging until the email is proven. Applies to email/password accounts; Google accounts are already verified.
@@ -173,6 +173,64 @@ Goal: a new phone or reinstall can read old chats, without the server ever being
 - **Account deletion** (app + web): per chat, remove my reactions (`reactions.<uid> != null`); collection-group sweeps of my `receipts` and `typing` docs (`u == me`); local hidden ids.
 - Emulator tests: `tool/emulator/rules/rules_step4.mjs` 73/73, step 3 regression `tool/emulator/rules/rules_groups.mjs` 69/69 (in repo since 2026-12-22; plain Node, no deps; exit code 1 on failure).
 
+## Expense tracker (v0.2 step 5) — built 2026-12-22, not deployed
+
+Product rules: `prd.md` → Expense tracker. Screens: `design.md`. Flows: `flow.md`.
+
+### Why a ledger key (not per-entry keys like messages)
+Balances are computed on each phone from the whole ledger, so every current member must be able to read every entry, including people who joined later and members whose key changed. Per-entry wraps (message style) would need every old entry re-wrapped on each join or key change. Instead each chat has a **ledger key** (LK) per **epoch**, wrapped once per member; entries are encrypted under the epoch's LK. Joining or a key change = one new wrap per epoch.
+
+### Data
+```
+chats/{id}/ledger/state          cur (ISO code from the v1 list), epoch (int ≥ 1), createdBy, createdAt
+chats/{id}/ledgerKeys/{epoch}    c (hex64 commitment), w {uid: {k, n, pk, by, bk}}, createdBy, createdAt
+chats/{id}/expenses/{entryId}    by (creator uid), e (epoch), iv (hex24), ct (hex, ≤ 8 KB), t (server time)
+                                 + edits: u (server time), ub (editor uid)
+                                 tombstone: del=true, iv/ct removed (by, e, t, u, ub kept)
+```
+Plaintext inside `ct` (JSON, `v: 1`):
+- expense `{"k":"x","d":desc,"a":minor,"p":payerUid,"m":"eq"|"ex","s":{uid:minor},"dt":"YYYY-MM-DD"}`
+- settlement `{"k":"s","a":minor,"f":fromUid,"to":toUid,"dt":"YYYY-MM-DD"}`
+
+### Crypto (`ledger_crypto.dart`, new; reuses `MessageCrypto` primitives)
+- LK: 32 random bytes per epoch. `c = HMAC-SHA256(LK, "krushchat-ledger-commit|<chatId>|<epoch>")`, immutable. A recipient rejects an unwrapped LK that doesn't match `c` (a member can't hand someone a different key without detection).
+- Wrap for member m, written by w: `wrapKey = HKDF-SHA256(X25519(wPriv, mPub), salt "krushchat-ledger-wrap", info sorted pubkeys)`; `k = AES-256-GCM(wrapKey, n, LK, AAD "krushchat-ledger-wrap|<chatId>|<epoch>|<m>|<w>")`; stores `pk` = mPub, `by` = w, `bk` = wPub. Recipient checks `bk` against its pinned key for `by` (same TOFU as messages).
+- Entry: `entryKey = HKDF-SHA256(LK, salt "krushchat-ledger-entry", info "<chatId>|<epoch>")`; `ct = AES-256-GCM(entryKey, iv, json, AAD "krushchat-ledger-v1|<chatId>|<entryId>|<epoch>|<by>")`. Binds the entry to its chat, id, epoch and creator: entries can't be copied or re-attributed. Edits re-encrypt under the current epoch (`e` may move forward).
+- Validation on open (pure, `Ledger.validate`): known `k`; `a` in 1..1,000,000,000; expense: 1–32 shares, each ≥ 0, sum == `a`, at least one > 0, `m` in {eq, ex}; settlement: `f` ≠ `to`; `d` 1–60 chars; date parses. Invalid → "Couldn't verify this entry", excluded from balances on every phone.
+
+### Epochs
+- Epoch 1 is created with the ledger (`state` + `ledgerKeys/1` in one batch), wrapped for all current members.
+- **Rotation:** when the current epoch has a wrap for someone who is no longer a member (left, removed, account deleted), the next ledger write first creates epoch n+1 (new LK, wraps for current members only) in the same transaction. Removed members keep only keys for entries they could already see. Rules allow rotation only in that case.
+- **Heal** (any member's app, on opening Expenses): for every epoch, add or replace the wrap of each current member whose wrap is missing or whose `pk` ≠ their current key, once that member's key change is acknowledged. Needs the LK of that epoch. New members thus get every epoch (full ledger).
+
+### Balances (`Ledger`, pure, unit-tested)
+`net[u] = Σ paid(u) − Σ share(u) + Σ settlements sent(u) − Σ settlements received(u)`; Σ net = 0 over valid entries. Suggestions: greedy match of largest debtor to largest creditor until all are zero (≤ members − 1 payments). Former members appear by uid with "Former member".
+
+### Writes (`LedgerService`, transactions, fail offline like group writes)
+1. Server read of the chat doc (members, admin) + `state` + current `ledgerKeys`; rotate if needed.
+2. Expense doc create / update / tombstone.
+3. Chat notice: a normal v3 message (`f: 1` body `{"t": fallback text, "x": {"id": entryId, "o": "a"|"e"|"d"}}`) + chat `lastMsg`/`unread` in the same batch. Old builds show `t`. Push via existing `onNewMessage` (no function change).
+Reads: one snapshot listener on `expenses` while the Expenses screen is open (Firestore cache keeps it cheap). Soft cap 2,000 entries per chat (client stops adding, shows a notice); beyond that needs snapshots (later).
+
+### Rules (planned)
+- `ledger/state`: read = member. Create = member, `epoch == 1`, `cur` in list, with `ledgerKeys/1` created in the same batch (`getAfter`). Update = only `epoch → epoch + 1`, with `ledgerKeys/{epoch+1}` created in the same batch and the old epoch's `w.keys()` not ⊆ participants. `cur` immutable. No delete.
+- `ledgerKeys/{e}`: read = member. Create = member, `e == getAfter(state).epoch`, `w.keys()` ⊆ participants and contains the writer, `c` hex64. Update = member, `c` unchanged, exactly one `w` key changed (`diff().affectedKeys()`), that key ∈ participants, new `by == auth.uid`, new `pk == users/{key}.publicKey` (one `get`), and the old wrap was missing or had a different `pk` (valid wraps can't be overwritten). No delete.
+- `expenses/{x}`: read = member. Create = member, `by == auth.uid`, `e == state.epoch`, `iv` hex24, `ct` hex ≤ 16,384 chars, `t == request.time`, no `u/ub/del`. Update (edit or tombstone) = member and (`auth.uid == by` or group admin), `by`/`t` unchanged, `u == request.time`, `ub == auth.uid`, not already a tombstone; edit: `e == state.epoch`; tombstone: `del == true`, `iv`/`ct` removed. No delete (account deletion keeps entries).
+- Membership: groups from the chat doc; direct chats from the id pair (existing `isMember()`).
+- Rules can't check amounts, shares or currency maths (ciphertext); clients validate on open.
+
+### Limits / known gaps (accepted for v1)
+- A malicious member can add nonsense entries (they show as from them, and invalid ones are flagged); can DoS a newcomer by racing a wrong-key wrap (detected by `c`, fixed by any member after the next rotation). Same trust level as a shared spreadsheet among members.
+- Whole ledger is decrypted on open (fine up to the 2,000 soft cap).
+- Server sees entry count, timing, who created/edited each entry, currency, and epoch changes (≈ membership changes, already visible).
+
+### As built (2026-12-22)
+- Files: `lib/Services/ledger.dart` (entries, validation, balances, equal split, suggestions, `formatMoney`), `ledger_crypto.dart` (LK, commitment, wraps, entry seal/open), `ledger_service.dart` (watch, create/add/edit/delete transactions, rotation, heal, notices), `EncryptionService.wrapLedgerKey/unwrapLedgerKey`, `ChatService.addNotice`, `MessageBody.expense` (`x: {id, o}`); screens in `lib/Screens/Expenses/`.
+- Each write is one Firestore transaction: entry (+ rotation if needed) + encrypted chat notice. Notice body is a normal v3 message; the `x` field links it to the entry.
+- Snapshot states per entry: readable, deleted (tombstone), **locked** (no key for its epoch on this device yet), **failed** (opened with the key but invalid). Locked entries make balances unknown: screens show "can't show yet" instead of a number, and settle-up suggestions are hidden. Failed entries are excluded with a banner.
+- Heal: on opening Expenses (or Group info), a member re-wraps every epoch for members whose wrap is missing or on an old key, skipping unacknowledged key changes (TOFU). One `lw` wrap per update, as rules require.
+- Deviations from spec: offline detected from snapshot cache metadata (view only); the `bk` writer-key TOFU check is skipped because the commitment already binds the key.
+
 ## Local emulator (debug only)
 - Switch: `--dart-define=USE_EMULATOR=true` on a **debug** build. `useEmulator = kDebugMode && USE_EMULATOR`, so release/profile can never use it. Host: `localhost` (iOS sim), `10.0.2.2` (Android emulator), or `--dart-define=EMULATOR_HOST=<LAN IP>` for a real phone (Android real phones also need that IP added to the debug network config).
 - `connectEmulators()` (main + background FCM handler, right after `Firebase.initializeApp`): Auth 9099, Firestore 8080, Functions 5001 (`asia-south1` instance). Ports match `firebase.json`.
@@ -186,3 +244,4 @@ Goal: a new phone or reinstall can read old chats, without the server ever being
   node tool/emulator/seed_users.mjs
   flutter run --dart-define=USE_EMULATOR=true
   ```
+- Polish (2026-12-22): **percent split** — entry JSON `m: "pc"` plus `pc: {uid: basisPoints}` (sum 10000, each ≥1). `s` (shares) is still stored and must equal `Ledger.percentSplit(a, pc)` exactly (floor, leftover minor units to largest remainders, ties by uid), so every phone accepts or rejects the same entries; `pc` on any other mode is invalid. Builds without percent support would flag these entries as invalid (no such builds shipped). **Payment edit** reuses `LedgerService.edit` (same transaction, rotation and notice); no rules change.

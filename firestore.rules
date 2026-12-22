@@ -598,6 +598,144 @@ service cloud.firestore {
       }
 
       // =======================================================================
+      // LEDGER (expense tracker, v0.2 step 5): lib/Services/ledger_service.dart,
+      // docs/architecture.md → Expense tracker. Everything financial is
+      // encrypted; rules check shapes, authorship and the epoch only.
+      //   ledger/state          {cur, epoch, createdBy, createdAt}
+      //   ledgerKeys/{epoch}    {c, w: {uid: {k, n, pk, by, bk}}, createdBy,
+      //                          createdAt, lw?}
+      //   expenses/{id}         {by, e, iv, ct, t, u?, ub?, del?}
+      // =======================================================================
+      function ledgerMembers() {
+        return isGroupId()
+          ? get(/databases/$(database)/documents/chats/$(chatId)).data.participants
+          : pair();
+      }
+
+      function ledgerState() {
+        return /databases/$(database)/documents/chats/$(chatId)/ledger/state;
+      }
+
+      function ledgerKeysDoc(e) {
+        return /databases/$(database)/documents/chats/$(chatId)/ledgerKeys/$(string(e));
+      }
+
+      function isGroupAdmin() {
+        return isGroupId() && signedIn()
+          && get(/databases/$(database)/documents/chats/$(chatId)).data.admin
+               == request.auth.uid;
+      }
+
+      function validLedgerWrap(x) {
+        return x is map
+          && x.keys().hasOnly(['k', 'n', 'pk', 'by', 'bk'])
+          && x.k is string && x.k.matches('^[0-9a-f]{96}$')
+          && x.n is string && x.n.matches('^[0-9a-f]{24}$')
+          && isHex64(x.pk) && x.by is string && isHex64(x.bk);
+      }
+
+      match /ledger/{docId} {
+        allow read: if canAccessChat();
+
+        // Created once, at epoch 1, together with ledgerKeys/1.
+        allow create: if docId == 'state' && canAccessChat() && verified()
+          && request.resource.data.keys().hasOnly(['cur', 'epoch', 'createdBy', 'createdAt'])
+          && request.resource.data.cur in ['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD', 'AUD', 'CAD']
+          && request.resource.data.epoch == 1
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && existsAfter(ledgerKeysDoc(1));
+
+        // Rotation only: epoch + 1 with its key doc in the same batch, and
+        // only while the current epoch is wrapped for a non-member.
+        allow update: if docId == 'state' && canAccessChat() && verified()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['epoch'])
+          && request.resource.data.epoch == resource.data.epoch + 1
+          && existsAfter(ledgerKeysDoc(request.resource.data.epoch))
+          && !get(ledgerKeysDoc(resource.data.epoch)).data.w.keys().hasOnly(ledgerMembers());
+
+        allow delete: if false;
+      }
+
+      match /ledgerKeys/{epoch} {
+        // One wrap added or replaced per write (`lw` names it). A valid wrap
+        // (pk == the member's published key) can never be overwritten.
+        function wrapChangeOk() {
+          let d = request.resource.data;
+          let o = resource.data;
+          let m = d.lw;
+          let changed = d.w.diff(o.w).affectedKeys();
+          let pub = get(/databases/$(database)/documents/users/$(m)).data.publicKey;
+          return m is string
+            && changed.size() == 1 && changed.hasOnly([m])
+            && m in ledgerMembers()
+            && m in d.w && validLedgerWrap(d.w[m])
+            && d.w[m].by == request.auth.uid
+            && d.w[m].pk == pub
+            && (!(m in o.w) || o.w[m].pk != pub);
+        }
+
+        allow read: if canAccessChat();
+
+        allow create: if canAccessChat() && verified()
+          && request.resource.data.keys().hasOnly(['c', 'w', 'createdBy', 'createdAt'])
+          && isHex64(request.resource.data.c)
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.w is map
+          && request.resource.data.w.size() <= 32
+          && request.resource.data.w.keys().hasOnly(ledgerMembers())
+          && request.auth.uid in request.resource.data.w
+          && validLedgerWrap(request.resource.data.w[request.auth.uid])
+          && request.resource.data.w[request.auth.uid].by == request.auth.uid
+          && int(epoch) == getAfter(ledgerState()).data.epoch;
+
+        allow update: if canAccessChat() && verified()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['w', 'lw'])
+          && wrapChangeOk();
+
+        allow delete: if false;
+      }
+
+      match /expenses/{entryId} {
+        function validEntryCt(d) {
+          return d.iv is string && d.iv.matches('^[0-9a-f]{24}$')
+            && d.ct is string && d.ct.size() >= 32 && d.ct.size() <= 16384
+            && d.ct.matches('^([0-9a-f]{2})+$');
+        }
+
+        allow read: if canAccessChat();
+
+        allow create: if canAccessChat() && verified()
+          && request.resource.data.keys().hasOnly(['by', 'e', 'iv', 'ct', 't'])
+          && request.resource.data.by == request.auth.uid
+          && request.resource.data.e == getAfter(ledgerState()).data.epoch
+          && request.resource.data.t == request.time
+          && validEntryCt(request.resource.data);
+
+        // Edit (re-encrypted under the current epoch) or tombstone, by the
+        // creator or the group admin. Tombstones are final.
+        allow update: if canAccessChat() && verified()
+          && (resource.data.by == request.auth.uid || isGroupAdmin())
+          && !('del' in resource.data)
+          && request.resource.data.by == resource.data.by
+          && request.resource.data.t == resource.data.t
+          && request.resource.data.u == request.time
+          && request.resource.data.ub == request.auth.uid
+          && (
+            (request.resource.data.keys().hasOnly(['by', 'e', 'iv', 'ct', 't', 'u', 'ub'])
+              && request.resource.data.e == getAfter(ledgerState()).data.epoch
+              && validEntryCt(request.resource.data))
+            || (request.resource.data.keys().hasOnly(['by', 'e', 't', 'u', 'ub', 'del'])
+              && request.resource.data.del == true
+              && request.resource.data.e == resource.data.e)
+          );
+
+        // Entries stay, also on account deletion (others' balances).
+        allow delete: if false;
+      }
+
+      // =======================================================================
       // RECEIPTS: /chats/{chatId}/receipts/{uid}  (lib/Services/receipts.dart)
       //   u: uid, d: delivered up to (ts), r: read up to (ts, <= d)
       //   k: reader's public key at the last read advance (optional)

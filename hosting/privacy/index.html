@@ -25,7 +25,7 @@
       <ul class="list list-kept">
         <li><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12l5 5L19 7"/></svg>Your messages are end-to-end encrypted. We store only encrypted text and can't read it.</li>
         <li><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12l5 5L19 7"/></svg>No ads, no analytics, no tracking. We don't sell or rent your data.</li>
-        <li><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12l5 5L19 7"/></svg>We collect only what the app needs to work: your account, profile, encrypted messages, read receipts and typing status, and a notification token.</li>
+        <li><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12l5 5L19 7"/></svg>We collect only what the app needs to work: your account, profile, encrypted messages and shared expenses, read receipts and typing status, and a notification token.</li>
         <li><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12l5 5L19 7"/></svg><span>You can delete your account and data at any time, in the app or <a href="/delete-account">on the web</a>.</span></li>
       </ul>
     </section>
@@ -84,6 +84,7 @@
         <li>Read receipts: for each chat, how far each member has received and read the conversation (the time of the latest message that reached their phone and that they opened), and the public key their phone was using. The other members of that chat can see this. There is no setting to turn read receipts off yet.</li>
         <li>Typing status: while you type in a chat, a "typing" marker with the time, which the other members of that chat can see. It is deleted when you stop typing. If the app closes first, other phones ignore it after a few seconds. There is no setting to turn it off yet.</li>
         <li>For each chat we store: the members' account IDs, the latest message (encrypted) and its sender, timestamps, unread counts, and when each person cleared or removed the chat.</li>
+        <li><strong>Shared expenses</strong> (optional, per chat): amounts, descriptions, dates, who paid and how each cost is split are encrypted on your phone; only the people in the chat can read them. We store who added or last changed each entry and when, whether it was deleted, the chat's currency, how many entries there are, and a copy of the chat's expense key encrypted for each member. Adding, changing or deleting an entry also posts an encrypted notice in the chat. Payments you record are notes only; KrushChat does not move money.</li>
         <li>For each group we also store: which member is the admin and when the group was created. The <strong>group name is encrypted</strong> on your phone like messages; we can't read it. Group notifications say "New group message" and never include the group name.</li>
       </ul>
 
@@ -113,7 +114,7 @@
         <li>to sign you in and keep your account secure;</li>
         <li>to confirm you own the email address you sign up with;</li>
         <li>to let people find you and to show your profile;</li>
-        <li>to deliver your encrypted messages, reactions, read receipts and typing status;</li>
+        <li>to deliver your encrypted messages, reactions, shared expenses, read receipts and typing status;</li>
         <li>to send new-message notifications;</li>
         <li>to answer requests you send us.</li>
       </ul>
@@ -172,6 +173,7 @@
         <li>Messages other people sent you stay in their chat history. They are encrypted, so we can't read them.</li>
         <li>The other person's chat record stays, so their history keeps working. It holds your account ID (a random identifier, not your name or email), unread counts and timestamps. Group records keep their remaining members.</li>
         <li>Reactions you added in groups you had already left before deleting your account. They are encrypted, so we can't see which emoji.</li>
+        <li>Shared expense entries you added or that include you, because they make up the other members' balances. They stay encrypted, linked to your account ID (not your name or email), and the other members see you as a former member.</li>
       </ul>
       <p>We don't keep backups of deleted accounts. Google may keep limited service logs for a short period as part of operating Firebase.</p>
     </section>

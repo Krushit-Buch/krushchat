@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:krushchat/Services/key_backup_crypto.dart';
 import 'package:krushchat/Services/message_body.dart';
+import 'package:krushchat/Services/ledger_crypto.dart';
 import 'package:krushchat/Services/message_crypto.dart';
 import 'package:krushchat/utils/log.dart';
 
@@ -51,8 +52,14 @@ class DecryptResult {
 
   /// What the message replies to (`f: 1` messages only).
   final ReplyRef? reply;
-  const DecryptResult.ok(this.text, {this.reply}) : error = null;
-  const DecryptResult.fail(this.error) : text = null, reply = null;
+
+  /// Set when the message is an expense notice (v0.2 step 5).
+  final ExpenseRef? expense;
+  const DecryptResult.ok(this.text, {this.reply, this.expense}) : error = null;
+  const DecryptResult.fail(this.error)
+    : text = null,
+      reply = null,
+      expense = null;
   bool get isOk => error == null;
 
   String get displayText {
@@ -494,7 +501,11 @@ class EncryptionService {
           final body = MessageBody.decode(result.text!);
           result = body == null
               ? const DecryptResult.fail(DecryptError.failed)
-              : DecryptResult.ok(body.text, reply: body.reply);
+              : DecryptResult.ok(
+                  body.text,
+                  reply: body.reply,
+                  expense: body.expense,
+                );
         }
       } else if (version == 2) {
         final senderId = data['senderId'] as String?;
@@ -651,6 +662,60 @@ class EncryptionService {
   DecryptResult? cachedResult(String cacheId) => _plainCache[cacheId];
 
   // ── Peer key pinning (trust on first use) ─────────────────────────────────
+
+  // ── Expense ledger (v0.2 step 5) ─────────────────────────────────────────
+
+  /// Wraps a chat's ledger key for [memberUid] with this device's key.
+  Future<Map<String, String>> wrapLedgerKey({
+    required List<int> ledgerKey,
+    required String chatId,
+    required int epoch,
+    required String memberUid,
+    required String memberPublicHex,
+  }) async {
+    final me = _myUid;
+    if (me == null || _myKeyPair == null || _myPublicKeyHex == null) {
+      throw const E2eeUnavailableException(
+        'Encryption keys are not ready on this device. Try again.',
+      );
+    }
+    try {
+      return await LedgerCrypto.wrapLedgerKey(
+        ledgerKey: ledgerKey,
+        chatId: chatId,
+        epoch: epoch,
+        memberUid: memberUid,
+        memberPublicHex: memberPublicHex,
+        writerUid: me,
+        writerPair: _myKeyPair!,
+        writerPublicHex: _myPublicKeyHex!,
+        wrapKeyCache: _keyCache,
+      );
+    } on ArgumentError {
+      throw E2eeBadRecipientKeyException(memberUid);
+    }
+  }
+
+  /// Opens my wrap of a ledger key (current or retired key pair) and checks
+  /// it against the epoch's commitment. Null if this device can't.
+  Future<List<int>?> unwrapLedgerKey({
+    required Map<String, dynamic>? wrap,
+    required String chatId,
+    required int epoch,
+    required String commitHex,
+  }) async {
+    final me = _myUid;
+    if (me == null || _myKeyPair == null) return null;
+    return LedgerCrypto.unwrapLedgerKey(
+      wrap: wrap,
+      chatId: chatId,
+      epoch: epoch,
+      myUid: me,
+      commitHex: commitHex,
+      keyFor: (pub) => _keyFor(pub)?.pair,
+      wrapKeyCache: _keyCache,
+    );
+  }
 
   String _pinKey(String peerUid) => 'peer_key_${_myUid ?? ''}_$peerUid';
 

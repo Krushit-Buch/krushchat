@@ -394,6 +394,48 @@ class ChatService {
     await batch.commit();
   }
 
+  /// Seals [body] (an expense notice) for [recipients] and adds the message,
+  /// chat preview and unread bumps to [tx], so the ledger write and its
+  /// notice land together. [recipients] are the other members with
+  /// acknowledged keys (the caller checked TOFU). Keys must be loaded.
+  Future<void> addNotice(
+    Transaction tx, {
+    required String chatId,
+    required List<UserModel> recipients,
+    required MessageBody body,
+  }) async {
+    final me = _me;
+    final text = body.encode();
+    if (body.encodedBytes > MessageBody.maxEncodedBytes) {
+      throw const ChatSendException('Message is too long.');
+    }
+    final ref = chatRef(chatId);
+    final msgRef = ref.collection('messages').doc();
+    final sealed = await _seal(
+      text,
+      chatId,
+      msgRef.id,
+      me,
+      {for (final u in recipients) u.uid: u.publicKey},
+      names: {for (final u in recipients) u.uid: u.username},
+    );
+    tx.set(msgRef, _messageDoc(sealed));
+    if (isGroupId(chatId)) {
+      tx.update(ref, {
+        'lastTimestamp': FieldValue.serverTimestamp(),
+        'lastMsg': _lastMsg(sealed, msgRef.id),
+        for (final u in recipients) 'unread.${u.uid}': FieldValue.increment(1),
+      });
+    } else {
+      tx.set(ref, {
+        'participants': [me, ...recipients.map((u) => u.uid)]..sort(),
+        'lastTimestamp': FieldValue.serverTimestamp(),
+        'lastMsg': _lastMsg(sealed, msgRef.id),
+        'unread': {for (final u in recipients) u.uid: FieldValue.increment(1)},
+      }, SetOptions(merge: true));
+    }
+  }
+
   /// Current members of group [chatId] other than [me] that can be
   /// encrypted to (account still exists), with acknowledged keys. Server
   /// reads only: a cached member list or profile set could silently leave

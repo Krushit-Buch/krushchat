@@ -6,9 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
+import 'package:krushchat/Screens/Expenses/expense_widgets.dart';
+import 'package:krushchat/Screens/Expenses/expenses_screen.dart';
 import 'package:krushchat/Screens/Groups/member_picker_screen.dart';
 import 'package:krushchat/Services/chat_service.dart';
 import 'package:krushchat/Services/group_service.dart';
+import 'package:krushchat/Services/ledger.dart';
+import 'package:krushchat/Services/ledger_service.dart';
 import 'package:krushchat/Services/user_service.dart';
 import 'package:krushchat/models/user_model.dart';
 import 'package:krushchat/theme/app_colors.dart';
@@ -29,6 +33,10 @@ class GroupInfoScreen extends StatefulWidget {
 class _GroupInfoScreenState extends State<GroupInfoScreen> {
   final String _me = FirebaseAuth.instance.currentUser?.uid ?? '';
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _sub;
+  StreamSubscription<LedgerSnapshot>? _ledgerSub;
+
+  /// Expense balances for the Expenses row and leave/remove warnings.
+  LedgerSnapshot? _ledger;
 
   GroupInfo? _info;
   String? _title;
@@ -57,12 +65,70 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
             }
           },
         );
+    _ledgerSub = LedgerService(widget.chatId).watch().listen(
+      (l) {
+        if (mounted) setState(() => _ledger = l);
+      },
+      onError: (Object e) {
+        logDebug('Group info ledger error (${e.runtimeType})');
+      },
+    );
   }
 
   @override
   void dispose() {
     _sub?.cancel();
+    _ledgerSub?.cancel();
     super.dispose();
+  }
+
+  /// Balance of [uid] in this group's expenses, if the ledger is loaded.
+  int _balanceOf(String uid) {
+    final l = _ledger;
+    if (l == null || l.status != LedgerStatus.ready) return 0;
+    return l.balances[uid] ?? 0;
+  }
+
+  /// Icon + words line for the leave/remove dialog when [uid] still has a
+  /// balance; null when settled or unknown.
+  Widget? _balanceWarning(AppColors colors, String uid, String name) {
+    // Locked entries: the number would be wrong, so say nothing rather
+    // than "settled". The Expenses screen explains why.
+    if (_ledger?.balancesKnown == false) return null;
+    final b = _balanceOf(uid);
+    if (b == 0) return null;
+    final cur = _ledger!.currency;
+    final money = formatMoney(b.abs(), cur);
+    final me = uid == _me;
+    final text = me
+        ? (b < 0
+              ? 'You still owe $money in this chat.'
+              : 'You\'re still owed $money in this chat.')
+        : (b < 0 ? '$name owes $money.' : '$name is owed $money.');
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(Icons.receipt_long_rounded, size: 18.r, color: colors.textPrimary),
+        SizedBox(width: 8.w),
+        Expanded(
+          child: Text(
+            '$text Expenses stay in the chat; they\'ll show as a former '
+            'member.',
+            style: TextStyle(color: colors.textPrimary, fontSize: 14.sp),
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _openExpenses() {
+    Get.to(
+      () => ExpensesScreen(
+        chatId: widget.chatId,
+        chatTitle: _title ?? GroupService.fallbackTitle,
+      ),
+      transition: Transition.rightToLeft,
+    );
   }
 
   Future<void> _onChat(DocumentSnapshot<Map<String, dynamic>> snap) async {
@@ -175,6 +241,11 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
       body:
           '${user.username} won\'t get new messages from this group. Messages '
           'already on their phone stay there.',
+      warning: _balanceWarning(
+        Theme.of(context).extension<AppColors>()!,
+        user.uid,
+        user.username,
+      ),
       action: 'Remove',
     );
     if (ok) {
@@ -197,6 +268,11 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
       body:
           'You\'ll stop getting messages from this group and can\'t rejoin '
           'unless the admin adds you again.$handover',
+      warning: _balanceWarning(
+        Theme.of(context).extension<AppColors>()!,
+        _me,
+        'You',
+      ),
       action: 'Leave',
     );
     if (!ok || _busy) return;
@@ -215,6 +291,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     required String title,
     required String body,
     required String action,
+    Widget? warning,
   }) async {
     final colors = Theme.of(context).extension<AppColors>()!;
     final ok = await showDialog<bool>(
@@ -222,7 +299,14 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
       builder: (ctx) => AlertDialog(
         backgroundColor: colors.surface,
         title: Text(title),
-        content: Text(body, style: TextStyle(color: colors.textSecondary)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(body, style: TextStyle(color: colors.textSecondary)),
+            if (warning != null) ...[SizedBox(height: 14.h), warning],
+          ],
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -337,7 +421,9 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 13.sp, color: colors.textSecondary),
         ),
-        SizedBox(height: 20.h),
+        SizedBox(height: 12.h),
+        _expensesRow(colors),
+        SizedBox(height: 8.h),
         _section(colors, 'Members'),
         if (isAdmin && info.members.length < GroupService.maxMembers)
           ListTile(
@@ -409,6 +495,38 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _expensesRow(AppColors colors) {
+    final l = _ledger;
+    String subtitle;
+    if (l == null || l.status == LedgerStatus.loading) {
+      subtitle = 'Loading…';
+    } else if (l.status == LedgerStatus.none) {
+      subtitle = 'Split costs with the group';
+    } else {
+      subtitle = l.balancesKnown
+          ? BalanceLook.of(_balanceOf(_me), l.currency, colors).mine
+          : 'Balance not available on this phone yet';
+    }
+    return ListTile(
+      minTileHeight: 56,
+      onTap: _openExpenses,
+      leading: CircleAvatar(
+        radius: 20.r,
+        backgroundColor: colors.brandTeal.withAlpha(30),
+        child: Icon(Icons.receipt_long_rounded, color: colors.brandTeal),
+      ),
+      title: Text(
+        'Expenses',
+        style: TextStyle(
+          fontWeight: FontWeight.w600,
+          color: colors.textPrimary,
+        ),
+      ),
+      subtitle: Text(subtitle),
+      trailing: const Icon(Icons.chevron_right_rounded),
     );
   }
 

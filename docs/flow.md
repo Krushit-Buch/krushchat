@@ -96,3 +96,17 @@
 ## Typing
 - Typing in the input → typing doc pinged at most every 3 s; cleared when the field empties, on send, on leaving the screen or backgrounding. Editing doesn't announce typing.
 - Others' app bar: "typing…" (direct) or "X is typing…" / "X and Y are typing…" / "N people are typing…" (groups) in place of the member count. Stale docs (crash) expire after 7 s.
+
+## Expenses (v0.2 step 5, built 2026-12-22, not deployed)
+- **Open:** chat app bar receipt icon (or Group info → Expenses) → Expenses screen. No ledger yet → empty state → "Add expense" → currency sheet (once per chat) → creates `state` + epoch 1 wrapped for all members → Add expense form.
+- **On open (existing ledger):** listen to `expenses`; load my wraps for every epoch (commitment checked); heal missing/stale wraps for acknowledged members; decrypt + validate entries; compute balances.
+- **Add / edit expense:** form → validate (amount, description, ≥1 participant, exact split adds up) → transaction (rotate epoch first if a non-member still holds the current key) → entry write + encrypted chat notice in the same batch → back to Expenses with snackbar "Expense added". Offline → error snackbar, form kept.
+- **Delete:** detail → Delete → confirm ("Balances will change for everyone") → tombstone + notice. Only the creator or the group admin sees Edit/Delete.
+- **Record payment:** Balances → suggestion "Record" (prefilled) or "Record payment" → sheet (from, to, amount, date) → settlement entry + notice.
+- **Chat notice tap:** opens that entry's detail (or "This entry was deleted").
+- **Key change in the chat:** Add/Record disabled until the change is acknowledged (same banner as chat). A member on a new key without backup sees "Waiting for another member to open Expenses" until someone heals their wrap.
+- **Leave / remove with a balance:** Group info → Leave/Remove → dialog shows the balance ("You owe ₹450.00") and that entries stay → confirm. Next ledger write rotates the epoch.
+- **Removed / left:** ledger can't be opened (rules); the app bar icon is hidden.
+- Member on a new key: opens Expenses → "Waiting for another member…" banner, entries locked, no balance shown → another member accepts the key-change banner in the chat and opens Expenses or Group info → wraps healed → ledger readable. Verified on the emulator 2026-12-22.
+- Edit payment: payment detail → pencil → sheet (from, to, amount, date) → Save → encrypted edit + chat notice "You edited a payment · ₹…". Verified on the emulator 2026-12-22.
+- Remove member with balance → warning "Carol owes ₹200.00…" → removed → next write rotates the ledger key (epoch 2, wrapped for remaining members only). Verified on the emulator 2026-12-22.

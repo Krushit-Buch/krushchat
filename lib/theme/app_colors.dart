@@ -16,6 +16,11 @@ class AppColors extends ThemeExtension<AppColors> {
   final Color bubbleReceived;
   final Color brandTeal; // Brand identity — kept for AppBar until Phase 5
 
+  /// Money owed to you / you owe (expenses). ≥ 4.5:1 on surface and
+  /// background; always paired with words and an icon, never colour alone.
+  final Color positive;
+  final Color negative;
+
   const AppColors({
     required this.primary,
     required this.primaryLight,
@@ -28,6 +33,8 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.bubbleSent,
     required this.bubbleReceived,
     required this.brandTeal,
+    required this.positive,
+    required this.negative,
   });
 
   // ── Light palette ────────────────────────────────────────────────────────────
@@ -43,6 +50,8 @@ class AppColors extends ThemeExtension<AppColors> {
     bubbleSent: Color(0xFF1A73E8),
     bubbleReceived: Color(0xFFF1F3F4),
     brandTeal: Color(0xFF075E54),
+    positive: Color(0xFF137333), // 5.95:1 on surface
+    negative: Color(0xFFC5221F), // 5.80:1 on surface
   );
 
   // ── Dark palette ─────────────────────────────────────────────────────────────
@@ -58,6 +67,8 @@ class AppColors extends ThemeExtension<AppColors> {
     bubbleSent: Color(0xFF1A73E8),
     bubbleReceived: Color(0xFF2D2D3E),
     brandTeal: Color(0xFF0A7368), // Slightly lighter for dark contrast
+    positive: Color(0xFF81C995), // 8.37:1 on surface
+    negative: Color(0xFFF28B82), // 6.87:1 on surface
   );
 
   @override
@@ -73,6 +84,8 @@ class AppColors extends ThemeExtension<AppColors> {
     Color? bubbleSent,
     Color? bubbleReceived,
     Color? brandTeal,
+    Color? positive,
+    Color? negative,
   }) {
     return AppColors(
       primary: primary ?? this.primary,
@@ -86,6 +99,8 @@ class AppColors extends ThemeExtension<AppColors> {
       bubbleSent: bubbleSent ?? this.bubbleSent,
       bubbleReceived: bubbleReceived ?? this.bubbleReceived,
       brandTeal: brandTeal ?? this.brandTeal,
+      positive: positive ?? this.positive,
+      negative: negative ?? this.negative,
     );
   }
 
@@ -104,6 +119,8 @@ class AppColors extends ThemeExtension<AppColors> {
       bubbleSent: Color.lerp(bubbleSent, other.bubbleSent, t)!,
       bubbleReceived: Color.lerp(bubbleReceived, other.bubbleReceived, t)!,
       brandTeal: Color.lerp(brandTeal, other.brandTeal, t)!,
+      positive: Color.lerp(positive, other.positive, t)!,
+      negative: Color.lerp(negative, other.negative, t)!,
     );
   }
 }

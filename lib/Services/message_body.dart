@@ -20,8 +20,25 @@ class ReplyRef {
   });
 }
 
+/// Expense ledger notice (v0.2 step 5): this message announces that a ledger
+/// entry was added, edited or deleted. Inside the encrypted body.
+class ExpenseRef {
+  static const String added = 'a';
+  static const String edited = 'e';
+  static const String deleted = 'd';
+
+  /// Entry id in `chats/{chatId}/expenses`.
+  final String id;
+
+  /// [added], [edited] or [deleted].
+  final String op;
+
+  const ExpenseRef({required this.id, required this.op});
+}
+
 /// Plaintext of a message with `f: 1` (v0.2 step 4): a JSON envelope
-///   {"t": text, "r"?: {"id": messageId, "s": senderUid, "q": quote}}
+///   {"t": text, "r"?: {"id": messageId, "s": senderUid, "q": quote},
+///    "x"?: {"id": entryId, "o": "a"|"e"|"d"}}
 /// Messages without `f` carry the bare text. Pure; unit-tested in
 /// `test/message_body_test.dart`.
 class MessageBody {
@@ -39,12 +56,17 @@ class MessageBody {
   final String text;
   final ReplyRef? reply;
 
-  const MessageBody(this.text, {this.reply});
+  /// Set on expense notices (shown as a card, not a bubble). `text` is the
+  /// readable fallback for builds that don't know notices.
+  final ExpenseRef? expense;
+
+  const MessageBody(this.text, {this.reply, this.expense});
 
   String encode() => jsonEncode({
     't': text,
     if (reply != null)
       'r': {'id': reply!.id, 's': reply!.senderId, 'q': quoteOf(reply!.quote)},
+    if (expense != null) 'x': {'id': expense!.id, 'o': expense!.op},
   });
 
   /// Parses [raw] (the decrypted plaintext of an `f: 1` message). Returns
@@ -55,10 +77,27 @@ class MessageBody {
       if (map is! Map) return null;
       final text = map['t'];
       if (text is! String) return null;
-      return MessageBody(text, reply: _reply(map['r']));
+      return MessageBody(
+        text,
+        reply: _reply(map['r']),
+        expense: _expense(map['x']),
+      );
     } catch (_) {
       return null;
     }
+  }
+
+  static ExpenseRef? _expense(Object? x) {
+    if (x is! Map) return null;
+    final id = x['id'];
+    final op = x['o'];
+    if (id is! String || !_messageId.hasMatch(id)) return null;
+    if (op != ExpenseRef.added &&
+        op != ExpenseRef.edited &&
+        op != ExpenseRef.deleted) {
+      return null;
+    }
+    return ExpenseRef(id: id, op: op as String);
   }
 
   static ReplyRef? _reply(Object? r) {
