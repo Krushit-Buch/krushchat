@@ -264,7 +264,7 @@ void main() {
     expect(find.text('code'), findsOneWidget);
     final rich = tester.widget<Text>(find.text('Hi bold', findRichText: false));
     final bold = (rich.textSpan! as TextSpan).children![1] as TextSpan;
-    expect(bold.style!.fontWeight, FontWeight.w700);
+    expect(bold.style!.fontWeight, FontWeight.w600);
   });
 
   testWidgets('menu offers styles only while text is selected', (tester) async {

@@ -75,7 +75,7 @@ class FormattedText extends StatelessWidget {
 
   TextStyle _span(FormatSpan s) {
     final base = TextStyle(
-      fontWeight: s.styles.contains(InlineStyle.bold) ? FontWeight.w700 : null,
+      fontWeight: s.styles.contains(InlineStyle.bold) ? FontWeight.w600 : null,
       fontStyle: s.styles.contains(InlineStyle.italic)
           ? FontStyle.italic
           : null,

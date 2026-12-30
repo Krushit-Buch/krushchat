@@ -80,18 +80,20 @@ void main() {
       expect(await LedgerCrypto.commitment(lk, 'g-other', 1), isNot(c1));
     });
 
-    test('wrap opens for the member, also when written by someone else',
-        () async {
-      final lk = LedgerCrypto.newLedgerKey();
-      final commit = await LedgerCrypto.commitment(lk, chat, 1);
-      final forB = await wrapFor(lk, b);
-      expect(forB['pk'], b.pub);
-      expect(forB['by'], a.uid);
-      expect(forB['bk'], a.pub);
-      expect(await unwrap(forB, b, commit), lk);
-      final forCbyB = await wrapFor(lk, c, writer: b);
-      expect(await unwrap(forCbyB, c, commit), lk);
-    });
+    test(
+      'wrap opens for the member, also when written by someone else',
+      () async {
+        final lk = LedgerCrypto.newLedgerKey();
+        final commit = await LedgerCrypto.commitment(lk, chat, 1);
+        final forB = await wrapFor(lk, b);
+        expect(forB['pk'], b.pub);
+        expect(forB['by'], a.uid);
+        expect(forB['bk'], a.pub);
+        expect(await unwrap(forB, b, commit), lk);
+        final forCbyB = await wrapFor(lk, c, writer: b);
+        expect(await unwrap(forCbyB, c, commit), lk);
+      },
+    );
 
     test('wrong member, key, chat or epoch fails', () async {
       final lk = LedgerCrypto.newLedgerKey();
@@ -109,7 +111,11 @@ void main() {
       final lk = LedgerCrypto.newLedgerKey();
       final commit = await LedgerCrypto.commitment(lk, chat, 1);
       final other = LedgerCrypto.newLedgerKey();
-      final forged = await wrapFor(other, b, writer: c); // valid wrap, wrong key
+      final forged = await wrapFor(
+        other,
+        b,
+        writer: c,
+      ); // valid wrap, wrong key
       expect(await unwrap(forged, b, commit), isNull);
     });
 
@@ -127,7 +133,8 @@ void main() {
       final forB = await wrapFor(lk, b);
       final k = forB['k']!;
       final flipped = Map<String, dynamic>.from(forB)
-        ..['k'] = '${k.substring(0, 10)}${k[10] == '0' ? '1' : '0'}${k.substring(11)}';
+        ..['k'] =
+            '${k.substring(0, 10)}${k[10] == '0' ? '1' : '0'}${k.substring(11)}';
       expect(await unwrap(flipped, b, commit), isNull);
       expect(await unwrap({'k': 'zz'}, b, commit), isNull);
       expect(await unwrap(null, b, commit), isNull);
@@ -157,7 +164,8 @@ void main() {
   });
 
   group('entries', () {
-    const json = '{"v":1,"k":"s","a":100,"f":"uidA","to":"uidB","dt":"2026-12-22"}';
+    const json =
+        '{"v":1,"k":"s","a":100,"f":"uidA","to":"uidB","dt":"2026-12-22"}';
 
     Future<Map<String, String>> seal(List<int> lk, {String entryId = 'e1'}) =>
         LedgerCrypto.sealEntry(

@@ -1,16 +1,25 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:krushchat/Services/receipts.dart';
+import 'package:krushchat/theme/app_colors.dart';
 
 /// Tick on a message I sent. Read differs from delivered by shape (a filled
 /// badge) as well as colour, and every state has a screen-reader label.
 class MessageTicks extends StatelessWidget {
   final TickState state;
 
-  /// Colour of the plain ticks (they sit on the sent-bubble gradient).
+  /// Colour of the plain ticks, and the fill of the "read" badge.
   final Color color;
 
-  const MessageTicks({super.key, required this.state, required this.color});
+  /// Colour of the ticks inside the "read" badge. Defaults to the surface
+  /// colour; pass the bubble colour when drawn on a sent bubble.
+  final Color? onColor;
+
+  const MessageTicks({
+    super.key,
+    required this.state,
+    required this.color,
+    this.onColor,
+  });
 
   static String labelFor(TickState state) => switch (state) {
     TickState.pending => 'Sending',
@@ -19,12 +28,12 @@ class MessageTicks extends StatelessWidget {
     TickState.read => 'Read',
   };
 
-  /// Badge colour for "read": white ticks on it pass 4.5:1 in both themes.
-  static const Color readBadge = Color(0xFF1A73E8);
-
   @override
   Widget build(BuildContext context) {
-    final size = 13.r;
+    const double size = 14;
+    final inner =
+        onColor ??
+        (Theme.of(context).extension<AppColors>() ?? AppColors.light).surface;
     final Widget icon = switch (state) {
       TickState.pending => Icon(
         Icons.schedule_rounded,
@@ -38,16 +47,12 @@ class MessageTicks extends StatelessWidget {
         color: color,
       ),
       TickState.read => Container(
-        padding: EdgeInsets.symmetric(horizontal: 3.w, vertical: 1.h),
+        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
         decoration: BoxDecoration(
-          color: readBadge,
-          borderRadius: BorderRadius.circular(8.r),
+          color: color,
+          borderRadius: BorderRadius.circular(6),
         ),
-        child: Icon(
-          Icons.done_all_rounded,
-          size: size - 2,
-          color: Colors.white,
-        ),
+        child: Icon(Icons.done_all_rounded, size: size - 2, color: inner),
       ),
     };
     return Semantics(
@@ -87,7 +92,7 @@ class MessageInfoRow extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             MessageTicks(state: state, color: color),
-            SizedBox(width: 6.w),
+            const SizedBox(width: 8),
             Text(status, style: TextStyle(color: color)),
           ],
         ),

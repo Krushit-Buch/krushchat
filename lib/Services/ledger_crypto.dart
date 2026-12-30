@@ -228,8 +228,7 @@ class LedgerCrypto {
     String entryId,
     int epoch,
     String authorUid,
-  ) =>
-      utf8.encode('krushchat-ledger-v1|$chatId|$entryId|$epoch|$authorUid');
+  ) => utf8.encode('krushchat-ledger-v1|$chatId|$entryId|$epoch|$authorUid');
 
   static Future<SecretKey> _entryKey(
     List<int> ledgerKey,

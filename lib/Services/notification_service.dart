@@ -142,7 +142,7 @@ class NotificationService {
   }
 
   static Future<void> _setupLocalNotifications() async {
-    const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const androidInit = AndroidInitializationSettings('@drawable/ic_notification');
     const iosInit = DarwinInitializationSettings(
       requestAlertPermission: false,
       requestBadgePermission: false,
@@ -242,7 +242,8 @@ class NotificationService {
           channelDescription: _channelDesc,
           importance: Importance.max,
           priority: Priority.high,
-          icon: '@mipmap/ic_launcher',
+          icon: '@drawable/ic_notification',
+          color: Color(0xFF24477A),
           visibility: NotificationVisibility.private,
         ),
         iOS: DarwinNotificationDetails(

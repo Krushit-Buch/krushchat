@@ -1,8 +1,9 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart'
+    show LicenseEntryWithLineBreaks, LicenseRegistry;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -21,6 +22,9 @@ import 'package:krushchat/utils/app_check.dart';
 import 'package:krushchat/utils/emulator.dart';
 import 'package:krushchat/utils/log.dart';
 import 'package:krushchat/widgets/krush_loader.dart';
+import 'package:krushchat/widgets/krush_logo.dart';
+import 'package:krushchat/theme/app_colors.dart';
+import 'package:krushchat/theme/app_text_styles.dart';
 
 // Must be a top-level function with this pragma, otherwise it is tree-shaken
 // in release builds and background messages are dropped.
@@ -37,6 +41,13 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // SIL OFL 1.1: the bundled font's licence is listed with the others.
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks([
+      'IBM Plex Mono',
+    ], await rootBundle.loadString('assets/fonts/IBMPlexMono-OFL.txt'));
+  });
 
   // Force portrait mode only
   await SystemChrome.setPreferredOrientations([
@@ -79,134 +90,146 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ScreenUtilInit(
-      // Design baseline: 360×800 (standard Android reference)
-      designSize: const Size(360, 800),
-      minTextAdapt: true,
-      splitScreenMode: true,
+    return GetMaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: 'KrushChat',
+
+      // ── Theme system ─────────────────────────────────────────────────
+      theme: AppTheme.light,
+      darkTheme: AppTheme.dark,
+      themeMode: ThemeController.to.themeMode,
+
+      // ── Default page transitions ─────────────────────────────────────
+      defaultTransition: Transition.native,
+
+      // iOS keyboards have no dismiss key and Flutter text fields don't
+      // unfocus on outside taps on mobile. A tap on empty space closes
+      // the keyboard; taps on buttons/fields still go to them (deeper
+      // recognizers win the gesture arena).
       builder: (context, child) {
-        return GetMaterialApp(
-          debugShowCheckedModeBanner: false,
-          title: 'KrushChat',
-
-          // ── Theme system ─────────────────────────────────────────────────
-          theme: AppTheme.light,
-          darkTheme: AppTheme.dark,
-          themeMode: ThemeController.to.themeMode,
-
-          // ── Default page transitions ─────────────────────────────────────
-          defaultTransition: Transition.fadeIn,
-          transitionDuration: const Duration(milliseconds: 250),
-
-          // iOS keyboards have no dismiss key and Flutter text fields don't
-          // unfocus on outside taps on mobile. A tap on empty space closes
-          // the keyboard; taps on buttons/fields still go to them (deeper
-          // recognizers win the gesture arena).
-          builder: (context, child) {
-            final app = GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
-              child: child,
-            );
-            // Never mistake an emulator build for the live app.
-            return useEmulator
-                ? Banner(
-                    message: 'EMULATOR',
-                    location: BannerLocation.topEnd,
-                    child: app,
-                  )
-                : app;
-          },
-
-          // ── Auth-gated home ──────────────────────────────────────────────
-          home: Obx(() {
-            final authCtrl = AuthController.to;
-            if (authCtrl.isLoading.value) {
-              return const _SplashScreen();
-            }
-            if (authCtrl.firebaseUser.value != null) {
-              if (authCtrl.needsEmailVerification.value) {
-                return const VerifyEmailScreen();
-              }
-              final gate = authCtrl.keyRestore.value;
-              if (gate != KeyRestoreGate.none) {
-                // Keyed so a state change rebuilds the screen from scratch.
-                return RestoreKeyScreen(
-                  key: ValueKey(gate),
-                  checkFailed: gate == KeyRestoreGate.checkFailed,
-                );
-              }
-              return authCtrl.isOnboardingDone.value
-                  ? const ChatListScreen()
-                  : const OnboardingScreen();
-            }
-            return const LoginScreen();
-          }),
+        final app = GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+          child: child,
         );
+        // Never mistake an emulator build for the live app. Store
+        // screenshots (emulator data, debug build) pass
+        // --dart-define=HIDE_EMULATOR_RIBBON=true to leave it out.
+        const hideRibbon = bool.fromEnvironment('HIDE_EMULATOR_RIBBON');
+        return useEmulator && !hideRibbon
+            ? Banner(
+                message: 'EMULATOR',
+                location: BannerLocation.topEnd,
+                child: app,
+              )
+            : app;
       },
+
+      // ── Auth-gated home ──────────────────────────────────────────────
+      // The launch gate plays the logo intro once per cold start.
+      home: _LaunchGate(
+        child: Obx(() {
+          final authCtrl = AuthController.to;
+          if (authCtrl.isLoading.value) {
+            return const _SplashScreen();
+          }
+          if (authCtrl.firebaseUser.value != null) {
+            if (authCtrl.needsEmailVerification.value) {
+              return const VerifyEmailScreen();
+            }
+            final gate = authCtrl.keyRestore.value;
+            if (gate != KeyRestoreGate.none) {
+              // Keyed so a state change rebuilds the screen from scratch.
+              return RestoreKeyScreen(
+                key: ValueKey(gate),
+                checkFailed: gate == KeyRestoreGate.checkFailed,
+              );
+            }
+            return authCtrl.isOnboardingDone.value
+                ? const ChatListScreen()
+                : const OnboardingScreen();
+          }
+          return const LoginScreen();
+        }),
+      ),
     );
   }
 }
 
-/// Branded splash shown while Firebase auth state resolves.
+/// Holds [LaunchSplash] until the first auth check is done and the logo
+/// intro has played, then fades to the app. Once per launch: later loading
+/// (after a sign-in) uses [_SplashScreen] in the user's theme.
+class _LaunchGate extends StatefulWidget {
+  const _LaunchGate({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_LaunchGate> createState() => _LaunchGateState();
+}
+
+class _LaunchGateState extends State<_LaunchGate> {
+  bool _introDone = false;
+  bool _launched = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Obx(() {
+      // Read the observable every time, or Obx has nothing to listen to.
+      final loading = AuthController.to.isLoading.value;
+      _launched = _launched || (_introDone && !loading);
+      return AnimatedSwitcher(
+        duration: const Duration(milliseconds: 250),
+        switchInCurve: Curves.easeOutCubic,
+        child: _launched
+            // The splash sets light status-bar icons; screens without an
+            // AppBar would keep them. Reset to the theme's default here.
+            ? AnnotatedRegion<SystemUiOverlayStyle>(
+                key: const ValueKey('app'),
+                value: Theme.of(context).brightness == Brightness.dark
+                    ? SystemUiOverlayStyle.light
+                    : SystemUiOverlayStyle.dark,
+                child: widget.child,
+              )
+            : LaunchSplash(
+                key: const ValueKey('launch'),
+                onIntroDone: () => setState(() => _introDone = true),
+              ),
+      );
+    });
+  }
+}
+
+/// Loading screen after a sign-in, while keys and profile load: the logo
+/// at rest on the page background, in the user's theme.
 class _SplashScreen extends StatelessWidget {
   const _SplashScreen();
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).extension<AppColors>()!;
     return Scaffold(
-      backgroundColor: const Color(0xFF0A0E1A),
+      backgroundColor: colors.background,
       body: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Logo icon with soft glow
-            Container(
-              width: 80.r,
-              height: 80.r,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [Color(0xFF00D4AA), Color(0xFF6C3BFF)],
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFF00D4AA).withAlpha(90),
-                    blurRadius: 32,
-                    spreadRadius: 4,
-                  ),
-                ],
-              ),
-              child: Icon(
-                Icons.chat_bubble_rounded,
-                size: 38.r,
-                color: Colors.white,
-              ),
+            KrushLogo(
+              size: 64,
+              front: Theme.of(context).brightness == Brightness.dark
+                  ? Colors.white
+                  : BrandColors.ink,
+              gap: colors.background,
             ),
-            SizedBox(height: 20.h),
+            const SizedBox(height: 16),
             Text(
               'KrushChat',
-              style: TextStyle(
-                fontSize: 28.sp,
-                fontWeight: FontWeight.w800,
-                color: Colors.white,
-                letterSpacing: 0.5,
+              style: AppTextStyles.headlineMedium.copyWith(
+                color: colors.textPrimary,
               ),
             ),
-            SizedBox(height: 6.h),
-            Text(
-              'Connecting you, privately.',
-              style: TextStyle(
-                fontSize: 13.sp,
-                color: Colors.white54,
-                letterSpacing: 0.3,
-              ),
-            ),
-            SizedBox(height: 48.h),
-            // Branded spinner
-            const KrushLoader(fullScreen: false),
+            const SizedBox(height: 48),
+            const KrushSpinner(size: 24),
           ],
         ),
       ),

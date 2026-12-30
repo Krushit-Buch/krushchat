@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:krushchat/theme/app_colors.dart';
+import 'package:krushchat/theme/app_text_styles.dart';
 
 /// Reactions under a bubble, grouped by emoji with a count. Mine is
 /// outlined; tapping it removes my reaction.
@@ -31,8 +31,8 @@ class ReactionChips extends StatelessWidget {
     }
     final mine = reactions[myUid];
     return Wrap(
-      spacing: 4.w,
-      runSpacing: 4.h,
+      spacing: 4,
+      runSpacing: 4,
       children: [
         for (final e in counts.entries)
           Semantics(
@@ -42,34 +42,30 @@ class ReactionChips extends StatelessWidget {
                 : '${e.key} ${e.value}. Double tap to see who reacted.',
             excludeSemantics: true,
             child: InkWell(
-              borderRadius: BorderRadius.circular(14.r),
+              borderRadius: BorderRadius.circular(14),
               onTap: e.key == mine ? onRemoveMine : onShowAll,
               onLongPress: onShowAll,
               child: Container(
-                constraints: BoxConstraints(minHeight: 28.r, minWidth: 36.r),
-                padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 3.h),
+                constraints: const BoxConstraints(minHeight: 28, minWidth: 36),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: colors.surface,
-                  borderRadius: BorderRadius.circular(14.r),
+                  color: e.key == mine ? colors.primaryLight : colors.surface,
+                  borderRadius: BorderRadius.circular(14),
                   border: Border.all(
-                    color: e.key == mine
-                        ? colors.brandTeal
-                        : colors.textSecondary.withAlpha(50),
-                    width: e.key == mine ? 1.5 : 1,
+                    color: e.key == mine ? colors.primary : colors.border,
                   ),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(e.key, style: TextStyle(fontSize: 13.sp)),
+                    Text(e.key, style: const TextStyle(fontSize: 14)),
                     if (e.value > 1) ...[
-                      SizedBox(width: 3.w),
+                      const SizedBox(width: 4),
                       Text(
                         '${e.value}',
-                        style: TextStyle(
-                          fontSize: 11.sp,
+                        style: AppTextStyles.labelSmall.copyWith(
                           color: colors.textSecondary,
-                          fontWeight: FontWeight.w600,
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
                     ],

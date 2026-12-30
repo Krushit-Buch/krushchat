@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:krushchat/Services/account_deletion_service.dart';
 import 'package:krushchat/theme/app_colors.dart';
+import 'package:krushchat/theme/app_text_styles.dart';
 import 'package:krushchat/theme/app_theme.dart';
 
 /// In-app account deletion (Google Play account deletion requirement).
@@ -72,7 +72,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
         'Account deleted',
         'Your account and the messages you sent were deleted.',
         snackPosition: SnackPosition.BOTTOM,
-        margin: const EdgeInsets.all(12),
+        margin: const EdgeInsets.all(AppTheme.spacing12),
         duration: const Duration(seconds: 4),
       );
     } on AccountDeletionException catch (e) {
@@ -108,65 +108,62 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<AppColors>()!;
-    final textTheme = Theme.of(context).textTheme;
+    final onError = Theme.of(context).colorScheme.onError;
 
     return PopScope(
       // Leaving mid-deletion would hide progress and errors.
       canPop: !_busy,
       child: Scaffold(
-        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         appBar: AppBar(
           title: const Text('Delete account'),
+          // Own back button so it can be disabled while deleting.
           leading: IconButton(
-            icon: const Icon(Icons.arrow_back_ios_new_rounded),
+            icon: const BackButtonIcon(),
             tooltip: 'Back',
             onPressed: _busy ? null : () => Get.back(),
           ),
         ),
         body: SafeArea(
           child: ListView(
-            padding: EdgeInsets.symmetric(
-              horizontal: AppTheme.spacingMd.w,
-              vertical: AppTheme.spacingLg.h,
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppTheme.pageInset,
+              vertical: AppTheme.spacingLg,
             ),
             children: [
-              Container(
-                width: 56.w,
-                height: 56.w,
-                decoration: BoxDecoration(
-                  color: colors.error.withAlpha(24),
-                  borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Icon(
+                  Icons.warning_amber_rounded,
+                  color: colors.error,
+                  size: 32,
+                  semanticLabel: 'Warning',
                 ),
-                child: Icon(Icons.warning_amber_rounded,
-                    color: colors.error, size: 30.sp, semanticLabel: 'Warning'),
               ),
-              SizedBox(height: AppTheme.spacingMd.h),
+              const SizedBox(height: AppTheme.spacingMd),
               Semantics(
                 header: true,
                 child: Text(
                   'Delete your account permanently?',
-                  style: textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
+                  style: AppTextStyles.headlineMedium.copyWith(
                     color: colors.textPrimary,
                   ),
                 ),
               ),
-              SizedBox(height: AppTheme.spacingSm.h),
+              const SizedBox(height: AppTheme.spacingSm),
               Text(
                 'This can\'t be undone. Deleting your account removes:',
-                style: textTheme.bodyLarge?.copyWith(
+                style: AppTextStyles.bodyLarge.copyWith(
                   color: colors.textSecondary,
-                  height: 1.5,
                 ),
               ),
-              SizedBox(height: AppTheme.spacingMd.h),
+              const SizedBox(height: AppTheme.spacingMd),
               _Consequence(
                 icon: Icons.person_off_outlined,
                 text: 'Your profile, name and photo',
                 colors: colors,
               ),
               _Consequence(
-                icon: Icons.chat_bubble_outline_rounded,
+                icon: Icons.chat_bubble_outline,
                 text: 'Every message you sent, for the other person too',
                 colors: colors,
               ),
@@ -180,15 +177,14 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
                 text: 'Notifications and your sign-in',
                 colors: colors,
               ),
-              SizedBox(height: AppTheme.spacingSm.h),
+              const SizedBox(height: AppTheme.spacingXs),
               Text(
                 'Messages other people sent you stay with them.',
-                style: textTheme.bodyMedium?.copyWith(
+                style: AppTextStyles.bodyMedium.copyWith(
                   color: colors.textSecondary,
-                  height: 1.5,
                 ),
               ),
-              SizedBox(height: AppTheme.spacingLg.h),
+              const SizedBox(height: AppTheme.spacingLg),
 
               if (_needsPassword)
                 TextField(
@@ -198,18 +194,20 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
                   obscureText: _obscure,
                   enableSuggestions: false,
                   autocorrect: false,
+                  autofillHints: const [AutofillHints.password],
                   textInputAction: TextInputAction.done,
                   onSubmitted: (_) => _delete(),
                   decoration: InputDecoration(
                     labelText: 'Password',
-                    helperText: 'Enter your password to confirm it\'s you.',
+                    helperText: 'Enter your password to confirm it\'s you',
                     errorText: _passwordError,
-                    prefixIcon: const Icon(Icons.lock_outline_rounded),
                     suffixIcon: IconButton(
                       tooltip: _obscure ? 'Show password' : 'Hide password',
-                      icon: Icon(_obscure
-                          ? Icons.visibility_outlined
-                          : Icons.visibility_off_outlined),
+                      icon: Icon(
+                        _obscure
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                      ),
                       onPressed: () => setState(() => _obscure = !_obscure),
                     ),
                   ),
@@ -222,27 +220,31 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
                 ),
 
               if (_error != null) ...[
-                SizedBox(height: AppTheme.spacingMd.h),
+                const SizedBox(height: AppTheme.spacingMd),
                 Semantics(
                   liveRegion: true,
                   child: Container(
-                    padding: EdgeInsets.all(AppTheme.spacingMd.w),
+                    padding: const EdgeInsets.all(AppTheme.spacing12),
                     decoration: BoxDecoration(
-                      color: colors.error.withAlpha(20),
+                      color: colors.surface,
                       borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                      border: Border.all(color: colors.error.withAlpha(80)),
+                      border: Border.all(color: colors.error),
                     ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(Icons.error_outline_rounded,
-                            color: colors.error, size: 20.sp),
-                        SizedBox(width: AppTheme.spacingSm.w),
+                        Icon(
+                          Icons.error_outline_rounded,
+                          color: colors.error,
+                          size: AppTheme.iconSizeSm,
+                        ),
+                        const SizedBox(width: AppTheme.spacingSm),
                         Expanded(
                           child: Text(
                             _error!,
-                            style: textTheme.bodyMedium
-                                ?.copyWith(color: colors.textPrimary),
+                            style: AppTextStyles.bodyMedium.copyWith(
+                              color: colors.textPrimary,
+                            ),
                           ),
                         ),
                       ],
@@ -251,63 +253,49 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
                 ),
               ],
 
-              SizedBox(height: AppTheme.spacingXl.h),
+              const SizedBox(height: AppTheme.spacingXl),
 
-              SizedBox(
-                width: double.infinity,
-                height: 52.h,
-                child: FilledButton(
-                  onPressed: _canSubmit ? _delete : null,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: colors.error,
-                    foregroundColor: Colors.white,
-                    disabledBackgroundColor: colors.error.withAlpha(90),
-                    disabledForegroundColor: Colors.white.withAlpha(200),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                    ),
-                  ),
-                  child: _busy
-                      ? Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            SizedBox(
-                              width: 18.w,
-                              height: 18.w,
-                              child: const CircularProgressIndicator(
-                                strokeWidth: 2.2,
-                                color: Colors.white,
-                              ),
-                            ),
-                            SizedBox(width: AppTheme.spacingSm.w),
-                            const Text('Deleting…'),
-                          ],
-                        )
-                      : Text(
-                          'Delete my account',
-                          style: TextStyle(
-                            fontSize: 16.sp,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
+              FilledButton(
+                onPressed: _canSubmit ? _delete : null,
+                style: FilledButton.styleFrom(
+                  backgroundColor: colors.error,
+                  foregroundColor: onError,
                 ),
+                child: _busy
+                    ? Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          SizedBox(
+                            width: AppTheme.iconSizeSm,
+                            height: AppTheme.iconSizeSm,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: colors.textMuted,
+                            ),
+                          ),
+                          const SizedBox(width: AppTheme.spacingSm),
+                          const Text('Deleting…'),
+                        ],
+                      )
+                    : const Text('Delete my account'),
               ),
               if (_busy && _step != null) ...[
-                SizedBox(height: AppTheme.spacingSm.h),
+                const SizedBox(height: AppTheme.spacingSm),
                 Semantics(
                   liveRegion: true,
                   child: Text(
                     _stepLabel(_step!),
                     textAlign: TextAlign.center,
-                    style: textTheme.bodyMedium
-                        ?.copyWith(color: colors.textSecondary),
+                    style: AppTextStyles.bodyMedium.copyWith(
+                      color: colors.textSecondary,
+                    ),
                   ),
                 ),
               ],
-              SizedBox(height: AppTheme.spacingSm.h),
+              const SizedBox(height: AppTheme.spacingSm),
               SizedBox(
                 width: double.infinity,
-                height: 48.h,
+                height: AppTheme.controlHeight,
                 child: TextButton(
                   onPressed: _busy ? null : () => Get.back(),
                   child: const Text('Cancel'),
@@ -321,6 +309,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
   }
 }
 
+/// One thing that gets deleted: icon + words, so it never relies on colour.
 class _Consequence extends StatelessWidget {
   final IconData icon;
   final String text;
@@ -335,19 +324,21 @@ class _Consequence extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.only(bottom: AppTheme.spacingSm.h),
+      padding: const EdgeInsets.only(bottom: AppTheme.spacing12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: colors.error, size: 20.sp),
-          SizedBox(width: AppTheme.spacingSm.w + 4),
+          Icon(icon, color: colors.textSecondary, size: 24),
+          const SizedBox(width: AppTheme.spacing12),
           Expanded(
-            child: Text(
-              text,
-              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                    color: colors.textPrimary,
-                    height: 1.4,
-                  ),
+            child: Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                text,
+                style: AppTextStyles.bodyLarge.copyWith(
+                  color: colors.textPrimary,
+                ),
+              ),
             ),
           ),
         ],
@@ -361,27 +352,30 @@ class _InfoRow extends StatelessWidget {
   final String text;
   final AppColors colors;
 
-  const _InfoRow({required this.icon, required this.text, required this.colors});
+  const _InfoRow({
+    required this.icon,
+    required this.text,
+    required this.colors,
+  });
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: EdgeInsets.all(AppTheme.spacingMd.w),
+      padding: const EdgeInsets.all(AppTheme.spacing12),
       decoration: BoxDecoration(
-        color: colors.primary.withAlpha(18),
+        color: colors.surfaceRaised,
         borderRadius: BorderRadius.circular(AppTheme.radiusMd),
       ),
       child: Row(
         children: [
-          Icon(icon, color: colors.primary, size: 20.sp),
-          SizedBox(width: AppTheme.spacingSm.w),
+          Icon(icon, color: colors.textSecondary, size: 24),
+          const SizedBox(width: AppTheme.spacing12),
           Expanded(
             child: Text(
               text,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodyMedium
-                  ?.copyWith(color: colors.textPrimary),
+              style: AppTextStyles.bodyMedium.copyWith(
+                color: colors.textPrimary,
+              ),
             ),
           ),
         ],

@@ -2,11 +2,12 @@ import 'dart:io';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:krushchat/Services/user_service.dart';
 import 'package:krushchat/controllers/auth_controller.dart';
 import 'package:krushchat/theme/app_colors.dart';
+import 'package:krushchat/widgets/initials_avatar.dart';
+import 'package:krushchat/theme/app_text_styles.dart';
 import 'package:krushchat/theme/app_theme.dart';
 import 'package:krushchat/utils/log.dart';
 import 'package:krushchat/widgets/avatar_image.dart';
@@ -127,33 +128,25 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         }
       },
       child: Scaffold(
-        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-        appBar: AppBar(
-          title: const Text('Edit profile'),
-          leading: IconButton(
-            tooltip: 'Back',
-            icon: const Icon(Icons.arrow_back_ios_new_rounded),
-            onPressed: () => Navigator.of(context).maybePop(),
-          ),
-        ),
+        appBar: AppBar(title: const Text('Edit profile')),
         body: SafeArea(
           child: Form(
             key: _formKey,
             child: ListView(
-              padding: EdgeInsets.symmetric(
-                horizontal: AppTheme.spacingLg.w,
-                vertical: AppTheme.spacingLg.h,
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppTheme.pageInset,
+                vertical: AppTheme.spacingLg,
               ),
               children: [
                 Center(child: _buildAvatar(colors)),
-                SizedBox(height: AppTheme.spacingSm.h),
+                const SizedBox(height: AppTheme.spacingSm),
                 Center(
                   child: TextButton(
                     onPressed: _isSaving ? null : _pickImage,
                     child: const Text('Change photo'),
                   ),
                 ),
-                SizedBox(height: AppTheme.spacingLg.h),
+                const SizedBox(height: AppTheme.spacingLg),
                 TextFormField(
                   controller: _nameController,
                   enabled: !_isSaving,
@@ -163,19 +156,12 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                     if (_isDirty) _save();
                   },
                   maxLength: 50,
-                  style: TextStyle(
-                    fontSize: 16.sp,
-                    fontWeight: FontWeight.w600,
+                  style: AppTextStyles.bodyLarge.copyWith(
                     color: colors.textPrimary,
                   ),
-                  decoration: InputDecoration(
+                  decoration: const InputDecoration(
                     labelText: 'Display name',
                     helperText: 'Shown to people you chat with',
-                    prefixIcon: Icon(
-                      Icons.badge_outlined,
-                      color: colors.textSecondary,
-                      size: 20,
-                    ),
                   ),
                   validator: (v) {
                     final name = v?.trim() ?? '';
@@ -184,15 +170,12 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                     return null;
                   },
                 ),
-                SizedBox(height: AppTheme.spacingXl.h),
-                SizedBox(
-                  height: 52,
-                  child: ElevatedButton(
-                    onPressed: (_isDirty && !_isSaving) ? _save : null,
-                    child: _isSaving
-                        ? const KrushSpinner(size: 22, color: Colors.white)
-                        : const Text('Save'),
-                  ),
+                const SizedBox(height: AppTheme.spacingXl),
+                FilledButton(
+                  onPressed: (_isDirty && !_isSaving) ? _save : null,
+                  child: _isSaving
+                      ? KrushSpinner(size: 20, color: colors.textMuted)
+                      : const Text('Save'),
                 ),
               ],
             ),
@@ -224,36 +207,32 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             alignment: Alignment.bottomRight,
             children: [
               CircleAvatar(
-                radius: 52.r,
-                backgroundColor: colors.primaryLight,
+                radius: 48,
+                backgroundColor: InitialsAvatar.colorFor(_initialName),
                 backgroundImage: image,
                 child: image == null
                     ? Text(
                         initial,
-                        style: TextStyle(
-                          fontSize: 36.sp,
-                          fontWeight: FontWeight.w600,
-                          color: colors.primary,
-                          fontFamily: 'SpaceGrotesk',
+                        style: AppTextStyles.displayLarge.copyWith(
+                          // Same white initial as InitialsAvatar.
+                          color: Colors.white,
                         ),
                       )
                     : null,
               ),
+              // Camera badge: says the photo can be changed.
               Container(
-                width: 34.r,
-                height: 34.r,
+                width: 32,
+                height: 32,
                 decoration: BoxDecoration(
-                  color: colors.brandTeal,
+                  color: colors.surface,
                   shape: BoxShape.circle,
-                  border: Border.all(
-                    color: Theme.of(context).scaffoldBackgroundColor,
-                    width: 2.5,
-                  ),
+                  border: Border.all(color: colors.border),
                 ),
                 child: Icon(
-                  Icons.camera_alt_rounded,
-                  color: Colors.white,
-                  size: 16.r,
+                  Icons.photo_camera_outlined,
+                  color: colors.textSecondary,
+                  size: AppTheme.iconSizeSm,
                 ),
               ),
             ],

@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:get/get.dart';
 import 'package:krushchat/Screens/forgot_password_sheet.dart';
 import 'package:krushchat/Services/authentication.dart';
 import 'package:krushchat/theme/app_colors.dart';
+import 'package:krushchat/theme/app_text_styles.dart';
+import 'package:krushchat/theme/app_theme.dart';
+import 'package:krushchat/widgets/seal_mark.dart';
 import 'package:krushchat/widgets/krush_loader.dart';
 import 'package:krushchat/theme/theme_controller.dart';
 
@@ -31,116 +32,109 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final appColors = Theme.of(context).extension<AppColors>()!;
-    final textTheme = Theme.of(context).textTheme;
 
     return Scaffold(
       resizeToAvoidBottomInset: true,
+      backgroundColor: appColors.surface,
       appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        systemOverlayStyle: Theme.of(context).brightness == Brightness.light
-            ? SystemUiOverlayStyle.dark
-            : SystemUiOverlayStyle.light,
-        iconTheme: IconThemeData(color: appColors.textPrimary),
-        actionsIconTheme: IconThemeData(color: appColors.textPrimary),
+        backgroundColor: appColors.surface,
+        shape: const Border(),
         actions: [
           Obx(() {
             final mode = ThemeController.to.themeMode;
-            IconData icon = Icons.brightness_auto_rounded;
-            if (mode == ThemeMode.light) icon = Icons.light_mode_rounded;
-            if (mode == ThemeMode.dark) icon = Icons.dark_mode_rounded;
-
+            var icon = Icons.brightness_auto_outlined;
+            var label = 'Theme: system';
+            if (mode == ThemeMode.light) {
+              icon = Icons.light_mode_outlined;
+              label = 'Theme: light';
+            }
+            if (mode == ThemeMode.dark) {
+              icon = Icons.dark_mode_outlined;
+              label = 'Theme: dark';
+            }
             return IconButton(
               icon: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 400),
-                transitionBuilder: (child, animation) => RotationTransition(
-                  turns: Tween(begin: 0.75, end: 1.0).animate(animation),
-                  child: FadeTransition(opacity: animation, child: child),
-                ),
-                child: Icon(icon, key: ValueKey(mode), size: 22),
+                duration: AppTheme.durationFast,
+                child: Icon(icon, key: ValueKey(mode)),
               ),
-              tooltip: 'Toggle Theme',
+              tooltip: '$label. Tap to change',
               onPressed: () => ThemeController.to.cycle(),
             );
           }),
-          SizedBox(width: 8.w),
+          const SizedBox(width: 4),
         ],
       ),
       body: SafeArea(
+        top: false,
         child: SingleChildScrollView(
           physics: const ClampingScrollPhysics(),
-          padding: EdgeInsets.symmetric(horizontal: 24.w),
+          padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Form(
             key: _formKey,
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SizedBox(height: 24.h),
+                const SizedBox(height: 8),
 
-                // ── Hero section ──────────────────────────────────────────
-                _HeroSection(appColors: appColors),
+                // ── Wordmark ──────────────────────────────────────────────
+                _Wordmark(appColors: appColors),
+                const SizedBox(height: 40),
 
-                SizedBox(height: 40.h),
-
-                // ── Form heading ─────────────────────────────────────────
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 300),
+                // ── Heading ───────────────────────────────────────────────
+                Semantics(
+                  header: true,
                   child: Text(
-                    _isLogin ? 'Welcome back' : 'Create account',
-                    key: ValueKey(_isLogin),
-                    style: textTheme.headlineMedium?.copyWith(
+                    _isLogin ? 'Sign in' : 'Create account',
+                    style: AppTextStyles.displayLarge.copyWith(
                       color: appColors.textPrimary,
-                      fontWeight: FontWeight.bold,
                     ),
                   ),
                 ),
-                SizedBox(height: 6.h),
+                const SizedBox(height: 8),
                 Text(
-                  _isLogin
-                      ? 'Sign in to continue to KrushChat'
-                      : 'Fill in the details to get started',
-                  style: textTheme.bodyMedium?.copyWith(
+                  'Chats and shared expenses, end-to-end encrypted',
+                  style: AppTextStyles.bodyLarge.copyWith(
                     color: appColors.textSecondary,
                   ),
                 ),
-                SizedBox(height: 28.h),
+                const SizedBox(height: 32),
 
                 // ── Username field (register only) ────────────────────────
                 AnimatedSize(
-                  duration: const Duration(milliseconds: 350),
-                  curve: Curves.easeInOut,
+                  duration: AppTheme.durationMedium,
+                  curve: AppTheme.curve,
+                  alignment: Alignment.topCenter,
                   child: _isLogin
-                      ? const SizedBox.shrink()
-                      : Column(
-                          children: [
-                            _ThemedField(
-                              controller: _usernameController,
-                              labelText: 'Username',
-                              icon: Icons.person_outline_rounded,
-                              validator: (v) {
-                                final name = v?.trim() ?? '';
-                                if (name.isEmpty) return 'Enter a username';
-                                if (name.length > 50) {
-                                  return 'Use 50 characters or fewer';
-                                }
-                                return null;
-                              },
-                            ),
-                            SizedBox(height: 16.h),
-                          ],
+                      ? const SizedBox(width: double.infinity)
+                      : Padding(
+                          padding: const EdgeInsets.only(bottom: 16),
+                          child: _ThemedField(
+                            controller: _usernameController,
+                            labelText: 'Username',
+                            icon: Icons.person_outline_rounded,
+                            autofillHints: const [AutofillHints.username],
+                            validator: (v) {
+                              final name = v?.trim() ?? '';
+                              if (name.isEmpty) return 'Enter a username';
+                              if (name.length > 50) {
+                                return 'Use 50 characters or fewer';
+                              }
+                              return null;
+                            },
+                          ),
                         ),
                 ),
 
                 // ── Email field ───────────────────────────────────────────
                 _ThemedField(
                   controller: _emailController,
-                  labelText: 'Email address',
-                  icon: Icons.email_outlined,
+                  labelText: 'Email',
+                  icon: Icons.mail_outline_rounded,
                   keyboardType: TextInputType.emailAddress,
-                  validator: (v) =>
-                      v!.isEmpty ? 'Enter your email' : null,
+                  autofillHints: const [AutofillHints.email],
+                  validator: (v) => v!.isEmpty ? 'Enter your email' : null,
                 ),
-                SizedBox(height: 16.h),
+                const SizedBox(height: 16),
 
                 // ── Password field ────────────────────────────────────────
                 _ThemedField(
@@ -148,9 +142,17 @@ class _LoginScreenState extends State<LoginScreen> {
                   labelText: 'Password',
                   icon: Icons.lock_outline_rounded,
                   obscureText: _obscurePassword,
+                  autofillHints: [
+                    _isLogin
+                        ? AutofillHints.password
+                        : AutofillHints.newPassword,
+                  ],
                   validator: (v) =>
-                      v!.length < 6 ? 'Minimum 6 characters' : null,
+                      v!.length < 6 ? 'Use at least 6 characters' : null,
                   suffixIcon: IconButton(
+                    tooltip: _obscurePassword
+                        ? 'Show password'
+                        : 'Hide password',
                     icon: Icon(
                       _obscurePassword
                           ? Icons.visibility_outlined
@@ -174,27 +176,23 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   )
                 else
-                  SizedBox(height: 16.h),
-                SizedBox(height: 8.h),
+                  const SizedBox(height: 24),
+                const SizedBox(height: 8),
 
                 // ── Error banner ──────────────────────────────────────────
                 AnimatedSize(
-                  duration: const Duration(milliseconds: 300),
-                  curve: Curves.easeInOut,
+                  duration: AppTheme.durationMedium,
+                  curve: AppTheme.curve,
+                  alignment: Alignment.topCenter,
                   child: _errorMessage != null
                       ? Container(
                           width: double.infinity,
-                          margin: EdgeInsets.only(bottom: 16.h),
-                          padding: EdgeInsets.symmetric(
-                            horizontal: 14.w,
-                            vertical: 10.h,
-                          ),
+                          margin: const EdgeInsets.only(bottom: 16),
+                          padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: appColors.error.withAlpha(20),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: appColors.error.withAlpha(60),
-                              width: 1,
+                            color: appColors.error.withAlpha(18),
+                            borderRadius: BorderRadius.circular(
+                              AppTheme.radiusMd,
                             ),
                           ),
                           child: Semantics(
@@ -203,19 +201,21 @@ class _LoginScreenState extends State<LoginScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Icon(
                                       Icons.error_outline_rounded,
                                       color: appColors.error,
-                                      size: 18,
+                                      size: 20,
                                     ),
-                                    SizedBox(width: 8.w),
+                                    const SizedBox(width: 8),
                                     Expanded(
                                       child: Text(
                                         _errorMessage!,
-                                        style: textTheme.bodySmall?.copyWith(
-                                          color: appColors.error,
-                                        ),
+                                        style: AppTextStyles.bodyMedium
+                                            .copyWith(
+                                              color: appColors.textPrimary,
+                                            ),
                                       ),
                                     ),
                                   ],
@@ -239,111 +239,75 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                           ),
                         )
-                      : const SizedBox.shrink(),
+                      : const SizedBox(width: double.infinity),
                 ),
 
-                // ── Primary action button ─────────────────────────────────
-                SizedBox(
-                  width: double.infinity,
-                  height: 52.h,
-                  child: ElevatedButton(
-                    onPressed: _isLoading ? null : _handleAuth,
-                    child: _isLoading
-                        ? const KrushSpinner(size: 22, color: Colors.white)
-                        : Text(
-                            _isLogin ? 'Sign In' : 'Create Account',
-                            style: TextStyle(
-                              fontSize: 15.sp,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: 0.4,
-                            ),
-                          ),
-                  ),
+                // ── Primary action ────────────────────────────────────────
+                FilledButton(
+                  onPressed: _isLoading ? null : _handleAuth,
+                  child: _isLoading
+                      ? KrushSpinner(size: 20, color: appColors.textMuted)
+                      : Text(_isLogin ? 'Sign in' : 'Create account'),
                 ),
-                SizedBox(height: 16.h),
+                const SizedBox(height: 12),
 
-                // ── Toggle login / signup ─────────────────────────────────
-                TextButton(
-                  onPressed: _isLoading ? null : _toggleMode,
-                  child: RichText(
-                    text: TextSpan(
-                      style: textTheme.bodyMedium?.copyWith(
-                        color: appColors.textSecondary,
-                      ),
-                      children: [
-                        TextSpan(
-                          text: _isLogin
-                              ? "Don't have an account? "
-                              : 'Already have an account? ',
-                        ),
-                        TextSpan(
-                          text: _isLogin ? 'Sign Up' : 'Sign In',
-                          style: TextStyle(
-                            color: appColors.primary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                SizedBox(height: 24.h),
-
-                // ── Divider ───────────────────────────────────────────────
+                // ── Or ────────────────────────────────────────────────────
                 Row(
                   children: [
-                    Expanded(
-                      child: Divider(
-                        color: appColors.textSecondary.withAlpha(60),
-                        thickness: 1,
-                      ),
-                    ),
+                    const Expanded(child: Divider()),
                     Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 12.w),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
                       child: Text(
                         'or',
-                        style: textTheme.bodySmall?.copyWith(
-                          color: appColors.textSecondary,
+                        style: AppTextStyles.labelSmall.copyWith(
+                          color: appColors.textMuted,
                         ),
                       ),
                     ),
-                    Expanded(
-                      child: Divider(
-                        color: appColors.textSecondary.withAlpha(60),
-                        thickness: 1,
-                      ),
-                    ),
+                    const Expanded(child: Divider()),
                   ],
                 ),
-                SizedBox(height: 24.h),
+                const SizedBox(height: 12),
 
-                // ── Google sign-in button ─────────────────────────────────
-                SizedBox(
-                  width: double.infinity,
-                  height: 52.h,
-                  child: OutlinedButton.icon(
-                    onPressed: _isLoading ? null : _signInWithGoogle,
-                    icon: SvgPicture.string(
-                      '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+                // ── Google sign-in ────────────────────────────────────────
+                OutlinedButton.icon(
+                  onPressed: _isLoading ? null : _signInWithGoogle,
+                  icon: SvgPicture.string(
+                    '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
                         <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.7 17.74 9.5 24 9.5z"/>
                         <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
                         <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
                         <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
                         <path fill="none" d="M0 0h48v48H0z"/>
                       </svg>''',
-                      width: 20.r,
-                      height: 20.r,
-                    ),
-                    label: Text(
-                      'Continue with Google',
-                      style: TextStyle(
-                        fontSize: 15.sp,
-                        fontWeight: FontWeight.w500,
+                    width: 18,
+                    height: 18,
+                  ),
+                  label: const Text('Continue with Google'),
+                ),
+                const SizedBox(height: 24),
+
+                // ── Toggle sign in / create account ───────────────────────
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      _isLogin ? 'New to KrushChat?' : 'Have an account?',
+                      style: AppTextStyles.bodyMedium.copyWith(
+                        color: appColors.textSecondary,
                       ),
                     ),
-                  ),
+                    TextButton(
+                      onPressed: _isLoading ? null : _toggleMode,
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      child: Text(_isLogin ? 'Create account' : 'Sign in'),
+                    ),
+                  ],
                 ),
-                SizedBox(height: 32.h),
+                const SizedBox(height: 24),
               ],
             ),
           ),
@@ -377,15 +341,14 @@ class _LoginScreenState extends State<LoginScreen> {
       _errorCode = null;
     });
 
-    User? user;
     try {
       if (_isLogin) {
-        user = await Authentication.login(
+        await Authentication.login(
           email: _emailController.text.trim(),
           password: _passwordController.text,
         );
       } else {
-        user = await Authentication.register(
+        await Authentication.register(
           email: _emailController.text.trim(),
           password: _passwordController.text,
           username: _usernameController.text.trim(),
@@ -402,18 +365,8 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
-    if (mounted && user != null) {
-      setState(() => _isLoading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Welcome ${Authentication.currentUser?.email ?? 'User'}!',
-          ),
-        ),
-      );
-    } else if (mounted) {
-      setState(() => _isLoading = false);
-    }
+    // Success needs no toast: the auth state change opens the next screen.
+    if (mounted) setState(() => _isLoading = false);
   }
 
   /// Map auth errors to user-facing copy (cause + what to do). Raw exception
@@ -453,22 +406,21 @@ class _LoginScreenState extends State<LoginScreen> {
       if (mounted) {
         setState(() => _isLoading = false);
 
-        if (user != null) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text('Welcome back!')));
-        } else {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text('Google login failed')));
+        if (user == null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Google sign-in didn\'t finish. Try again.'),
+            ),
+          );
         }
       }
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
+        // Mapped copy only: raw exception text is never shown.
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text('Google login error: $e')));
+        ).showSnackBar(SnackBar(content: Text(_authErrorMessage(e))));
       }
     }
   }
@@ -482,51 +434,24 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 }
 
-// ── Hero section widget ───────────────────────────────────────────────────────
+// ── Wordmark ──────────────────────────────────────────────────────────────────
 
-class _HeroSection extends StatelessWidget {
+/// The seal and the product name: the one mark the app has.
+class _Wordmark extends StatelessWidget {
   final AppColors appColors;
 
-  const _HeroSection({required this.appColors});
+  const _Wordmark({required this.appColors});
 
   @override
   Widget build(BuildContext context) {
-    return Column(
+    return Row(
       children: [
-        // Gradient icon container
-        Container(
-          width: 88.r,
-          height: 88.r,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: LinearGradient(
-              colors: [appColors.brandTeal, appColors.brandTeal.withAlpha(160)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: appColors.brandTeal.withAlpha(80),
-                blurRadius: 24,
-                offset: const Offset(0, 8),
-              ),
-            ],
-          ),
-          child: Icon(
-            Icons.chat_bubble_rounded,
-            color: Colors.white,
-            size: 42.r,
-          ),
-        ),
-        SizedBox(height: 16.h),
+        SealGlyph(size: 28, color: appColors.textPrimary),
+        const SizedBox(width: 12),
         Text(
           'KrushChat',
-          style: TextStyle(
-            fontFamily: 'SpaceGrotesk',
-            fontSize: 28.sp,
-            fontWeight: FontWeight.w700,
+          style: AppTextStyles.titleLarge.copyWith(
             color: appColors.textPrimary,
-            letterSpacing: -0.5,
           ),
         ),
       ],
@@ -544,6 +469,7 @@ class _ThemedField extends StatelessWidget {
   final TextInputType? keyboardType;
   final String? Function(String?)? validator;
   final Widget? suffixIcon;
+  final Iterable<String>? autofillHints;
 
   const _ThemedField({
     required this.controller,
@@ -553,6 +479,7 @@ class _ThemedField extends StatelessWidget {
     this.keyboardType,
     this.validator,
     this.suffixIcon,
+    this.autofillHints,
   });
 
   @override
@@ -564,10 +491,8 @@ class _ThemedField extends StatelessWidget {
       obscureText: obscureText,
       keyboardType: keyboardType,
       validator: validator,
-      style: TextStyle(
-        fontSize: 14.sp,
-        color: appColors.textPrimary,
-      ),
+      autofillHints: autofillHints,
+      style: AppTextStyles.bodyLarge.copyWith(color: appColors.textPrimary),
       decoration: InputDecoration(
         labelText: labelText,
         prefixIcon: Icon(icon, size: 20, color: appColors.textSecondary),

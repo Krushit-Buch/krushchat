@@ -411,3 +411,18 @@ Checks: `flutter analyze` clean; `flutter test` 175/175; Android debug APK and i
 - Received text is untrusted: output is plain text spans (no HTML, no tappable links, no images). Parsing is linear for unmatched symbols and nesting is capped at the four styles; hostile 15-40 k character inputs are covered by a timing test.
 - Reply quotes: symbols are stripped from my own decrypted copy; the replier's claimed quote is shown as received.
 - iOS keeps the system text menu, so Paste still works without a clipboard prompt.
+
+### 2026-12-23 — UI unslop (branch `feature/ui-unslop`)
+- UI-only change: no new data, permissions, network calls, packages or logging. Two packages removed (`flutter_screenutil`, `flutter_spinkit`).
+- Fixed: Google sign-in failure showed raw exception text (`'Google login error: $e'`); it now uses the mapped auth error copy. "Session expired" toast no longer uses hardcoded red/white.
+- Kept: recovery key hidden while the screen is captured, character-by-character Semantics, clipboard warning; key-change banner gates sending; no message text in logs.
+- Onboarding copy claims checked against this file: E2EE on device; notifications show sender name + "New message" only.
+- `flutter analyze` 0 issues, `flutter test` 194/194. No secrets in the diff (grep for key/secret/token assignments).
+- Font asset (2026-12-23): IBM Plex Mono Medium from the official IBM repo (TrueType, IBM copyright, SIL OFL 1.1, sha256 `98fbd727…c97c`). Static asset, no code. Licence shipped in-app.
+
+### 2026-12-29 — Firestore reset when a session ends
+- `FirestoreSessionReset` terminates Firestore and clears its disk cache after a signed-in user signs out. Before, the next account on the same phone ran on the same client and cache, so the previous account's cached chat metadata, ciphertext and profile docs stayed on disk (unreadable to the next account through rules, but readable from the cache by a debugger or backup). Now they are deleted on sign-out, not only on account deletion.
+- Trade-off: messages or edits still queued offline at sign-out are dropped, not sent later. Sending them under the next account was never possible (rules check the sender), so nothing is lost that could have arrived.
+- Failures are logged by type only (`Firestore reset error (StateError)`); no data in logs. A failed reset never blocks the next sign-in.
+- Listeners: the reset waits one frame after sign-out so the signed-in screens are gone; no stream errors seen in the simulator runs.
+- `flutter analyze` 0 issues, `flutter test` 207/207. No secrets added.

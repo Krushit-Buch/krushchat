@@ -1,13 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:krushchat/Services/receipts.dart';
 import 'package:krushchat/widgets/chat/message_ticks.dart';
 
-Widget _host(Widget child) => ScreenUtilInit(
-  designSize: const Size(360, 800),
-  builder: (_, _) => MaterialApp(home: Scaffold(body: child)),
-);
+Widget _host(Widget child) => MaterialApp(home: Scaffold(body: child));
 
 void main() {
   // Blocker found 2026-12-20: VoiceOver read "SentSent", "ReadRead".

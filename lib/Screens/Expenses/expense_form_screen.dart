@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:intl/intl.dart';
 import 'package:krushchat/Screens/Expenses/expense_widgets.dart';
 import 'package:krushchat/Services/ledger.dart';
 import 'package:krushchat/Services/ledger_service.dart';
 import 'package:krushchat/theme/app_colors.dart';
+import 'package:krushchat/theme/app_text_styles.dart';
 import 'package:krushchat/utils/log.dart';
 import 'package:krushchat/widgets/krush_loader.dart';
+import 'package:krushchat/widgets/seal_mark.dart';
 
 /// Add / edit an expense (design.md → Expense tracker). Pops `true` after
 /// saving.
@@ -259,8 +260,9 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
             child: const Text('Keep editing'),
           ),
           TextButton(
+            style: TextButton.styleFrom(foregroundColor: colors.error),
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text('Discard', style: TextStyle(color: colors.error)),
+            child: const Text('Discard'),
           ),
         ],
       ),
@@ -273,7 +275,6 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
-      backgroundColor: colors.surface,
       builder: (ctx) => SafeArea(
         child: ConstrainedBox(
           constraints: BoxConstraints(
@@ -286,13 +287,14 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
               shrinkWrap: true,
               children: [
                 Padding(
-                  padding: EdgeInsets.fromLTRB(20.w, 0, 20.w, 8.h),
-                  child: Text(
-                    'Paid by',
-                    style: TextStyle(
-                      fontSize: 18.sp,
-                      fontWeight: FontWeight.w700,
-                      color: colors.textPrimary,
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      'Paid by',
+                      style: AppTextStyles.titleLarge.copyWith(
+                        color: colors.textPrimary,
+                      ),
                     ),
                   ),
                 ),
@@ -350,7 +352,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
           title: Text(editing ? 'Edit expense' : 'Add expense'),
         ),
         body: ListView(
-          padding: EdgeInsets.fromLTRB(20.w, 16.h, 20.w, 24.h),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
           children: [
             AmountField(
               controller: _amount,
@@ -360,7 +362,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
               errorText: amountErr,
               onChanged: (_) => _changed(),
             ),
-            SizedBox(height: 16.h),
+            const SizedBox(height: 16),
             TextField(
               controller: _description,
               maxLength: LedgerEntry.maxDescriptionChars,
@@ -370,10 +372,9 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                 labelText: 'Description',
                 hintText: 'Dinner, cab, groceries…',
                 errorText: descErr,
-                border: const OutlineInputBorder(),
               ),
             ),
-            SizedBox(height: 4.h),
+            const SizedBox(height: 4),
             _row(
               colors,
               icon: Icons.account_balance_wallet_outlined,
@@ -383,21 +384,22 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
             ),
             _row(
               colors,
-              icon: Icons.event_rounded,
+              icon: Icons.event_outlined,
               label: 'Date',
               value: DateFormat('d MMM y').format(_date),
               onTap: _pickDate,
             ),
-            SizedBox(height: 12.h),
-            Text(
-              'Split',
-              style: TextStyle(
-                fontSize: 14.sp,
-                fontWeight: FontWeight.w700,
-                color: colors.textPrimary,
+            const SizedBox(height: 24),
+            Semantics(
+              header: true,
+              child: Text(
+                'Split',
+                style: AppTextStyles.sectionLabel.copyWith(
+                  color: colors.textSecondary,
+                ),
               ),
             ),
-            SizedBox(height: 8.h),
+            const SizedBox(height: 8),
             SegmentedButton<SplitMode>(
               segments: const [
                 ButtonSegment(value: SplitMode.equal, label: Text('Equally')),
@@ -416,27 +418,16 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                 _changed();
               },
             ),
-            SizedBox(height: 8.h),
+            const SizedBox(height: 8),
             ...switch (_mode) {
               SplitMode.equal => _equalRows(colors),
               SplitMode.exact => _exactRows(colors),
               SplitMode.percent => _percentRows(colors),
             },
-            SizedBox(height: 16.h),
-            Row(
-              children: [
-                Icon(Icons.lock_rounded, size: 14.r, color: colors.brandTeal),
-                SizedBox(width: 6.w),
-                Expanded(
-                  child: Text(
-                    'Only people in this chat can see this.',
-                    style: TextStyle(
-                      fontSize: 12.sp,
-                      color: colors.textSecondary,
-                    ),
-                  ),
-                ),
-              ],
+            const SizedBox(height: 24),
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: SealMark(label: 'Only people in this chat can see this.'),
             ),
           ],
         ),
@@ -472,7 +463,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
           Expanded(
             child: Text(
               '${_participants.length} of ${_people.length} selected',
-              style: TextStyle(fontSize: 13.sp, color: colors.textSecondary),
+              style: AppTextStyles.labelSmall.copyWith(color: colors.textMuted),
             ),
           ),
           TextButton(
@@ -486,10 +477,10 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       ),
       if (_tried && _participants.isEmpty)
         Padding(
-          padding: EdgeInsets.only(bottom: 4.h),
+          padding: const EdgeInsets.only(bottom: 4),
           child: Text(
             'Pick at least one person.',
-            style: TextStyle(color: colors.error, fontSize: 12.sp),
+            style: AppTextStyles.labelSmall.copyWith(color: colors.error),
           ),
         ),
       for (final p in _people)
@@ -502,10 +493,11 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
             shares.containsKey(p)
                 ? formatMoney(shares[p]!, widget.currency)
                 : '—',
-            style: TextStyle(
-              fontSize: 14.sp,
-              fontFeatures: tabularFigures,
-              color: colors.textPrimary,
+            style: AppTextStyles.amount.copyWith(
+              fontSize: 16,
+              color: shares.containsKey(p)
+                  ? colors.textPrimary
+                  : colors.textMuted,
             ),
           ),
           onChanged: (v) {
@@ -524,7 +516,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
     return [
       for (final p in _people)
         Padding(
-          padding: EdgeInsets.only(top: 10.h),
+          padding: const EdgeInsets.only(top: 12),
           child: AmountField(
             controller: _exact[p]!,
             currency: widget.currency,
@@ -550,7 +542,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
     return [
       for (final p in _people)
         Padding(
-          padding: EdgeInsets.only(top: 10.h),
+          padding: const EdgeInsets.only(top: 12),
           child: TextField(
             controller: _percent[p]!,
             enabled: !_saving,
@@ -558,7 +550,6 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
             textInputAction: TextInputAction.next,
             decoration: InputDecoration(
               labelText: _name(p),
-              border: const OutlineInputBorder(),
               suffixText: '%',
               helperText:
                   preview.containsKey(p) &&
@@ -571,7 +562,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                   ? null
                   : 'Use a number from 0 to 100, up to 2 decimals',
             ),
-            style: const TextStyle(fontFeatures: tabularFigures),
+            style: AppTextStyles.amount.copyWith(fontSize: 16),
             onChanged: (_) => _changed(),
           ),
         ),
@@ -599,7 +590,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
             'Fix the percentages above',
           )
         : left == 0
-        ? (Icons.check_circle_rounded, colors.positive, 'Adds up to 100%')
+        ? (Icons.check_circle_rounded, colors.textPrimary, 'Adds up to 100%')
         : left > 0
         ? (
             Icons.pending_outlined,
@@ -618,17 +609,12 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
     liveRegion: true,
     child: Row(
       children: [
-        Icon(icon, size: 18.r, color: color),
-        SizedBox(width: 6.w),
+        Icon(icon, size: 18, color: color),
+        const SizedBox(width: 8),
         Expanded(
           child: Text(
             text,
-            style: TextStyle(
-              fontSize: 14.sp,
-              fontWeight: FontWeight.w600,
-              color: color,
-              fontFeatures: tabularFigures,
-            ),
+            style: AppTextStyles.figure.copyWith(fontSize: 14, color: color),
           ),
         ),
       ],
@@ -659,7 +645,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
         : shares == null
         ? (Icons.error_outline_rounded, colors.error, 'Fix the amounts above')
         : left == 0
-        ? (Icons.check_circle_rounded, colors.positive, 'Adds up')
+        ? (Icons.check_circle_rounded, colors.textPrimary, 'Adds up')
         : left > 0
         ? (
             Icons.pending_outlined,
@@ -675,48 +661,46 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
   }
 
   Widget _saveBar(AppColors colors, String? blocker) {
-    return Material(
-      color: colors.surface,
-      elevation: 8,
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(top: BorderSide(color: colors.border)),
+      ),
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: EdgeInsets.fromLTRB(20.w, 10.h, 20.w, 10.h),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (_mode == SplitMode.exact) ...[
                 _exactStatus(colors),
-                SizedBox(height: 8.h),
+                const SizedBox(height: 12),
               ],
               if (_mode == SplitMode.percent) ...[
                 _percentStatus(colors),
-                SizedBox(height: 8.h),
+                const SizedBox(height: 12),
               ],
               if (blocker != null && _mode == SplitMode.equal && _dirty) ...[
                 Text(
                   blocker,
                   textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 12.sp,
+                  style: AppTextStyles.labelSmall.copyWith(
                     color: colors.textSecondary,
                   ),
                 ),
-                SizedBox(height: 6.h),
+                const SizedBox(height: 8),
               ],
               FilledButton(
-                style: FilledButton.styleFrom(
-                  minimumSize: Size.fromHeight(48.h),
-                ),
                 onPressed: _saving || blocker != null ? null : _save,
                 child: _saving
                     ? Semantics(
                         label: 'Saving',
-                        child: SizedBox(
-                          width: 22.r,
-                          height: 22.r,
-                          child: const KrushSpinner(),
+                        child: const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: KrushSpinner(),
                         ),
                       )
                     : const Text('Save'),

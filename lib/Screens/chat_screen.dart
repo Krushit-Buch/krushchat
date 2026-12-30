@@ -4,7 +4,6 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:krushchat/Screens/Expenses/expenses_screen.dart';
 import 'package:krushchat/Screens/Groups/group_info_screen.dart';
@@ -16,11 +15,11 @@ import 'package:krushchat/Services/message_body.dart';
 import 'package:krushchat/Services/receipts.dart';
 import 'package:krushchat/Services/typing_service.dart';
 import 'package:krushchat/Services/user_service.dart';
-import 'package:krushchat/controllers/auth_controller.dart';
 import 'package:krushchat/theme/app_colors.dart';
+import 'package:krushchat/theme/app_text_styles.dart';
+import 'package:krushchat/theme/app_theme.dart';
 import 'package:krushchat/utils/log.dart';
 import 'package:krushchat/utils/message_format.dart';
-import 'package:krushchat/widgets/avatar_image.dart';
 import 'package:krushchat/widgets/chat/format_menu.dart';
 import 'package:krushchat/widgets/chat/formatted_text.dart';
 import 'package:krushchat/widgets/chat/message_actions_sheet.dart';
@@ -29,6 +28,7 @@ import 'package:krushchat/widgets/chat/reaction_chips.dart';
 import 'package:krushchat/widgets/chat/reply_quote.dart';
 import 'package:krushchat/widgets/initials_avatar.dart';
 import 'package:krushchat/widgets/krush_loader.dart';
+import 'package:krushchat/widgets/seal_mark.dart';
 import '../models/user_model.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -177,8 +177,8 @@ class _ChatScreenState extends State<ChatScreen>
     );
     _sendBtnScale = Tween<double>(
       begin: 1,
-      end: 0.88,
-    ).animate(CurvedAnimation(parent: _sendBtnCtrl, curve: Curves.easeInOut));
+      end: 0.94,
+    ).animate(CurvedAnimation(parent: _sendBtnCtrl, curve: AppTheme.curve));
     _messageController.addListener(() {
       final hasText = _messageController.text.trim().isNotEmpty;
       if (hasText != _isTyping) {
@@ -356,23 +356,18 @@ class _ChatScreenState extends State<ChatScreen>
         chatTitle: _chatTitle,
         openEntryId: entryId,
       ),
-      transition: Transition.rightToLeft,
     );
   }
 
-  Widget _expensesAction() => IconButton(
+  Widget _expensesAction(AppColors colors) => IconButton(
     tooltip: 'Expenses',
-    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-    icon: const Icon(Icons.receipt_long_rounded, color: Colors.white),
+    icon: Icon(Icons.receipt_long_outlined, color: colors.textPrimary),
     onPressed: () => _openExpenses(),
   );
 
   void _openGroupInfo() {
     FocusManager.instance.primaryFocus?.unfocus();
-    Get.to(
-      () => GroupInfoScreen(chatId: _chatId),
-      transition: Transition.rightToLeft,
-    );
+    Get.to(() => GroupInfoScreen(chatId: _chatId));
   }
 
   @override
@@ -395,17 +390,16 @@ class _ChatScreenState extends State<ChatScreen>
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<AppColors>()!;
 
-    // Light status-bar icons over the teal app bar, in both themes.
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.light,
-        statusBarBrightness: Brightness.dark,
-      ),
+      value: isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
       child: Scaffold(
         backgroundColor: colors.background,
+        // Bottom inset is handled by the dock, so its surface fills the
+        // home-indicator strip.
         body: SafeArea(
           top: false,
+          bottom: false,
           child: Column(
             children: [
               _isGroup ? _buildGroupAppBar(colors) : _buildAppBar(colors),
@@ -437,9 +431,15 @@ class _ChatScreenState extends State<ChatScreen>
                   },
                 ),
               Expanded(child: _buildMessageList(colors)),
-              _isGroup && _removed
-                  ? _buildRemovedNotice(colors)
-                  : _buildInputDock(colors),
+              ColoredBox(
+                color: colors.surface,
+                child: SafeArea(
+                  top: false,
+                  child: _isGroup && _removed
+                      ? _buildRemovedNotice(colors)
+                      : _buildInputDock(colors),
+                ),
+              ),
             ],
           ),
         ),
@@ -448,86 +448,116 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   // ── App bar ──────────────────────────────────────────────────────────────────
-  Widget _buildAppBar(AppColors colors) {
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 10.h),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [colors.brandTeal, colors.brandTeal.withAlpha(210)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: colors.brandTeal.withAlpha(60),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
+  // Surface bar with a hairline, like every other screen. Direct chats show
+  // the seal under the name; the subtitle swaps to "typing…" while it lasts.
+  Widget _chatHeader({
+    required AppColors colors,
+    required Widget avatar,
+    required String title,
+    required Widget subtitle,
+    String? semanticsLabel,
+    VoidCallback? onTapTitle,
+    bool showExpenses = true,
+  }) {
+    final titleBlock = Row(
+      children: [
+        avatar,
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                title,
+                style: AppTextStyles.titleMedium.copyWith(
+                  color: colors.textPrimary,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 2),
+              subtitle,
+            ],
           ),
-        ],
+        ),
+      ],
+    );
+    return Container(
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(bottom: BorderSide(color: colors.border)),
       ),
-      // The teal bar runs under the status bar; its content stays below it.
       child: SafeArea(
         bottom: false,
-        child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-          stream: _peerDocStream,
-          builder: (context, snapshot) {
-            final data = snapshot.data?.data();
-            final username = data?['username'] ?? widget.otherUser!.username;
-            final photoUrl = data?['photoUrl'] as String?;
-
-            return Row(
-              children: [
-                // Back button
-                IconButton(
-                  tooltip: 'Back',
-                  icon: const Icon(
-                    Icons.arrow_back_ios_new_rounded,
-                    color: Colors.white,
-                    size: 20,
-                  ),
-                  onPressed: () => Get.back(),
+        child: SizedBox(
+          height: 60,
+          child: Row(
+            children: [
+              const SizedBox(width: 4),
+              IconButton(
+                tooltip: 'Back',
+                icon: Icon(
+                  Icons.adaptive.arrow_back,
+                  color: colors.textPrimary,
                 ),
-
-                // Avatar
-                _ChatAvatar(photoUrl: photoUrl, name: username, radius: 20.r),
-
-                SizedBox(width: 10.w),
-
-                // Name & status
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        username,
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 16.sp,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      if (_typingLabel != null)
-                        Text(
-                          _typingLabel!,
-                          style: TextStyle(
-                            color: Colors.white.withAlpha(215),
-                            fontSize: 12.sp,
-                            fontStyle: FontStyle.italic,
+                onPressed: () => Get.back(),
+              ),
+              Expanded(
+                child: onTapTitle == null
+                    ? titleBlock
+                    : Semantics(
+                        button: true,
+                        label: semanticsLabel,
+                        excludeSemantics: semanticsLabel != null,
+                        child: InkWell(
+                          onTap: onTapTitle,
+                          borderRadius: BorderRadius.circular(
+                            AppTheme.radiusMd,
                           ),
-                          overflow: TextOverflow.ellipsis,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: titleBlock,
+                          ),
                         ),
-                    ],
-                  ),
-                ),
-                _expensesAction(),
-                SizedBox(width: 4.w),
-              ],
-            );
-          },
+                      ),
+              ),
+              if (showExpenses) _expensesAction(colors),
+              const SizedBox(width: 4),
+            ],
+          ),
         ),
       ),
+    );
+  }
+
+  Widget _headerSubtitle(AppColors colors, String text) => Text(
+    text,
+    style: AppTextStyles.labelSmall.copyWith(color: colors.textSecondary),
+    maxLines: 1,
+    overflow: TextOverflow.ellipsis,
+  );
+
+  Widget _buildAppBar(AppColors colors) {
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _peerDocStream,
+      builder: (context, snapshot) {
+        final data = snapshot.data?.data();
+        final username =
+            (data?['username'] as String?) ?? widget.otherUser!.username;
+        final photoUrl = data?['photoUrl'] as String?;
+        return _chatHeader(
+          colors: colors,
+          avatar: _ChatAvatar(photoUrl: photoUrl, name: username, radius: 18),
+          title: username,
+          subtitle: _typingLabel != null
+              ? Semantics(
+                  liveRegion: true,
+                  child: _headerSubtitle(colors, _typingLabel!),
+                )
+              : const SealMark(),
+        );
+      },
     );
   }
 
@@ -538,86 +568,15 @@ class _ChatScreenState extends State<ChatScreen>
         : _typingLabel ??
               (_members.isEmpty
                   ? 'Tap for group info'
-                  : '${_members.length} members · tap for info');
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 10.h),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [colors.brandTeal, colors.brandTeal.withAlpha(210)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: colors.brandTeal.withAlpha(60),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: SafeArea(
-        bottom: false,
-        child: Row(
-          children: [
-            IconButton(
-              tooltip: 'Back',
-              icon: const Icon(
-                Icons.arrow_back_ios_new_rounded,
-                color: Colors.white,
-                size: 20,
-              ),
-              onPressed: () => Get.back(),
-            ),
-            Expanded(
-              child: Semantics(
-                button: true,
-                label: '$title, group info',
-                excludeSemantics: true,
-                child: InkWell(
-                  onTap: _removed ? null : _openGroupInfo,
-                  borderRadius: BorderRadius.circular(12.r),
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(vertical: 4.h),
-                    child: Row(
-                      children: [
-                        GroupAvatar(radius: 20.r, onBrand: true),
-                        SizedBox(width: 10.w),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                title,
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 16.sp,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              Text(
-                                subtitle,
-                                style: TextStyle(
-                                  color: Colors.white.withAlpha(215),
-                                  fontSize: 12.sp,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            if (!_removed) _expensesAction(),
-            SizedBox(width: _removed ? 8.w : 4.w),
-          ],
-        ),
-      ),
+                  : '${_members.length} members');
+    return _chatHeader(
+      colors: colors,
+      avatar: const GroupAvatar(radius: 18),
+      title: title,
+      subtitle: _headerSubtitle(colors, subtitle),
+      semanticsLabel: '$title, group info',
+      onTapTitle: _removed ? null : _openGroupInfo,
+      showExpenses: !_removed,
     );
   }
 
@@ -626,18 +585,19 @@ class _ChatScreenState extends State<ChatScreen>
       liveRegion: true,
       child: Container(
         width: double.infinity,
-        padding: EdgeInsets.fromLTRB(20.w, 16.h, 20.w, 16.h),
-        color: colors.surface,
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+        decoration: BoxDecoration(
+          color: colors.surface,
+          border: Border(top: BorderSide(color: colors.border)),
+        ),
         child: Row(
           children: [
-            Icon(Icons.group_off_rounded, color: colors.textSecondary),
-            SizedBox(width: 12.w),
+            Icon(Icons.group_off_outlined, color: colors.textSecondary),
+            const SizedBox(width: 12),
             Expanded(
               child: Text(
                 'You\'re no longer in this group, so you can\'t send messages.',
-                style: TextStyle(
-                  fontSize: 13.sp,
-                  height: 1.4,
+                style: AppTextStyles.bodyMedium.copyWith(
                   color: colors.textSecondary,
                 ),
               ),
@@ -735,7 +695,7 @@ class _ChatScreenState extends State<ChatScreen>
           controller: _scrollController,
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           reverse: true,
-          padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 16.h),
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
           itemCount: docs.length,
           itemBuilder: (context, index) {
             final data = docs[index].data();
@@ -778,8 +738,8 @@ class _ChatScreenState extends State<ChatScreen>
             return Column(
               children: [
                 if (isOldestMessage) ...[
-                  _E2eeNoticeBanner(colors: colors),
-                  SizedBox(height: 12.h),
+                  const SealNotice(),
+                  const SizedBox(height: 8),
                 ],
                 if (showDate) _DateDivider(data['timestamp'], colors),
                 _MessageBubble(
@@ -1025,24 +985,24 @@ class _ChatScreenState extends State<ChatScreen>
       showDragHandle: true,
       builder: (context) => SafeArea(
         child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: 0.6.sh),
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.6,
+          ),
           child: ListView(
             shrinkWrap: true,
             children: [
               Padding(
-                padding: EdgeInsets.fromLTRB(20.w, 0, 20.w, 8.h),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                 child: Text(
                   'Message info',
-                  style: TextStyle(
-                    fontSize: 16.sp,
-                    fontWeight: FontWeight.w700,
+                  style: AppTextStyles.titleLarge.copyWith(
                     color: colors.textPrimary,
                   ),
                 ),
               ),
               if (recipients.isEmpty)
                 Padding(
-                  padding: EdgeInsets.all(20.r),
+                  padding: const EdgeInsets.all(16),
                   child: Text(
                     'Nobody else in the group can read this message.',
                     style: TextStyle(color: colors.textSecondary),
@@ -1080,7 +1040,9 @@ class _ChatScreenState extends State<ChatScreen>
       showDragHandle: true,
       builder: (context) => SafeArea(
         child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: 0.6.sh),
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.6,
+          ),
           child: ListView(
             shrinkWrap: true,
             children: [
@@ -1090,7 +1052,7 @@ class _ChatScreenState extends State<ChatScreen>
                     _nameFor(e.key),
                     style: TextStyle(color: colors.textPrimary),
                   ),
-                  trailing: Text(e.value, style: TextStyle(fontSize: 20.sp)),
+                  trailing: Text(e.value, style: TextStyle(fontSize: 20)),
                 ),
             ],
           ),
@@ -1102,25 +1064,23 @@ class _ChatScreenState extends State<ChatScreen>
   Widget _buildLoadError(AppColors colors) {
     return Center(
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 40.w),
+        padding: const EdgeInsets.symmetric(horizontal: 40),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              _isGroup ? Icons.group_off_rounded : Icons.cloud_off_rounded,
-              size: 40.r,
-              color: colors.brandTeal,
+              _isGroup ? Icons.group_off_outlined : Icons.cloud_off_outlined,
+              size: 40,
+              color: colors.textMuted,
             ),
-            SizedBox(height: 12.h),
+            const SizedBox(height: 16),
             Text(
               _isGroup
                   ? 'You can\'t see this group\'s messages because you\'re '
                         'no longer in it.'
                   : 'Couldn\'t load messages. Check your connection.',
               textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 13.sp,
-                height: 1.5,
+              style: AppTextStyles.bodyMedium.copyWith(
                 color: colors.textSecondary,
               ),
             ),
@@ -1130,45 +1090,34 @@ class _ChatScreenState extends State<ChatScreen>
     );
   }
 
+  /// Nothing sent yet: the seal and what it means, in place of a greeting.
   Widget _buildEmptyConversation(AppColors colors) {
     return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            padding: EdgeInsets.all(24.r),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  colors.brandTeal.withAlpha(18),
-                  colors.primary.withAlpha(18),
-                ],
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(40, 0, 40, 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SealGlyph(size: 40, color: colors.textSecondary),
+            const SizedBox(height: 16),
+            Text(
+              'No messages yet',
+              style: AppTextStyles.headlineMedium.copyWith(
+                fontSize: 20,
+                color: colors.textPrimary,
               ),
-              shape: BoxShape.circle,
             ),
-            child: Icon(
-              Icons.waving_hand_rounded,
-              size: 42.r,
-              color: colors.brandTeal,
+            const SizedBox(height: 8),
+            Text(
+              'Messages here are end-to-end encrypted. Only the people in '
+              'this chat can read them.',
+              textAlign: TextAlign.center,
+              style: AppTextStyles.bodyMedium.copyWith(
+                color: colors.textSecondary,
+              ),
             ),
-          ),
-          SizedBox(height: 16.h),
-          Text(
-            'Say hello! 👋',
-            style: TextStyle(
-              fontSize: 20.sp,
-              fontWeight: FontWeight.w700,
-              color: colors.textPrimary,
-            ),
-          ),
-          SizedBox(height: 8.h),
-          Text(
-            'Be the first to send a message.',
-            style: TextStyle(fontSize: 13.sp, color: colors.textSecondary),
-          ),
-          SizedBox(height: 24.h),
-          _E2eeNoticeBanner(colors: colors),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1176,16 +1125,10 @@ class _ChatScreenState extends State<ChatScreen>
   // ── Input dock ───────────────────────────────────────────────────────────────
   Widget _buildInputDock(AppColors colors) {
     return Container(
-      padding: EdgeInsets.fromLTRB(12.w, 10.h, 12.w, 10.h),
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
       decoration: BoxDecoration(
         color: colors.surface,
-        boxShadow: [
-          BoxShadow(
-            color: colors.textSecondary.withAlpha(20),
-            blurRadius: 16,
-            offset: const Offset(0, -4),
-          ),
-        ],
+        border: Border(top: BorderSide(color: colors.border)),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1201,7 +1144,7 @@ class _ChatScreenState extends State<ChatScreen>
             ),
           if (_editing != null)
             ComposerBanner(
-              icon: Icons.edit_rounded,
+              icon: Icons.edit_outlined,
               title: 'Editing message',
               text: MessageFormat.plain(_editing!.text),
               closeLabel: 'Cancel edit',
@@ -1235,15 +1178,10 @@ class _ChatScreenState extends State<ChatScreen>
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        // Text field
+        const SizedBox(width: 4),
         Expanded(
-          child: Container(
-            constraints: BoxConstraints(maxHeight: 120.h),
-            decoration: BoxDecoration(
-              color: colors.background,
-              borderRadius: BorderRadius.circular(24.r),
-              border: Border.all(color: colors.textSecondary.withAlpha(40)),
-            ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 132),
             child: TextField(
               controller: _messageController,
               focusNode: _focusNode,
@@ -1258,26 +1196,37 @@ class _ChatScreenState extends State<ChatScreen>
               ],
               keyboardType: TextInputType.multiline,
               textInputAction: TextInputAction.newline,
-              style: TextStyle(fontSize: 14.sp, color: colors.textPrimary),
+              textCapitalization: TextCapitalization.sentences,
+              style: AppTextStyles.bodyLarge.copyWith(
+                color: colors.textPrimary,
+              ),
               decoration: InputDecoration(
-                hintText: 'Type a message…',
-                hintStyle: TextStyle(
-                  color: colors.textSecondary,
-                  fontSize: 14.sp,
+                hintText: 'Message',
+                isDense: true,
+                filled: true,
+                fillColor: colors.surfaceRaised,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(20),
+                  borderSide: BorderSide.none,
                 ),
-                border: InputBorder.none,
-                contentPadding: EdgeInsets.symmetric(
-                  horizontal: 16.w,
-                  vertical: 12.h,
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(20),
+                  borderSide: BorderSide.none,
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(20),
+                  borderSide: BorderSide.none,
+                ),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
                 ),
               ),
             ),
           ),
         ),
-
-        SizedBox(width: 8.w),
-
-        // Send button
+        const SizedBox(width: 8),
+        // Send: accent when there is something to send, neutral otherwise.
         Semantics(
           button: true,
           label: editing ? 'Save edit' : 'Send message',
@@ -1291,38 +1240,26 @@ class _ChatScreenState extends State<ChatScreen>
                 _sendMessage();
               },
               onTapCancel: () => _sendBtnCtrl.reverse(),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                width: 48.r,
-                height: 48.r,
-                decoration: BoxDecoration(
-                  gradient: _isTyping
-                      ? LinearGradient(
-                          colors: [colors.brandTeal, colors.secondary],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        )
-                      : LinearGradient(
-                          colors: [
-                            colors.textSecondary.withAlpha(80),
-                            colors.textSecondary.withAlpha(60),
-                          ],
-                        ),
-                  shape: BoxShape.circle,
-                  boxShadow: _isTyping
-                      ? [
-                          BoxShadow(
-                            color: colors.brandTeal.withAlpha(80),
-                            blurRadius: 12,
-                            offset: const Offset(0, 4),
-                          ),
-                        ]
-                      : [],
-                ),
-                child: Icon(
-                  editing ? Icons.check_rounded : Icons.send_rounded,
-                  color: Colors.white,
-                  size: 20.r,
+              child: SizedBox.square(
+                dimension: 48,
+                child: Center(
+                  child: AnimatedContainer(
+                    duration: AppTheme.durationFast,
+                    curve: AppTheme.curve,
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: _isTyping ? colors.primary : colors.surfaceRaised,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      editing
+                          ? Icons.check_rounded
+                          : Icons.arrow_upward_rounded,
+                      color: _isTyping ? colors.onPrimary : colors.textMuted,
+                      size: 22,
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -1398,8 +1335,8 @@ class _ChatScreenState extends State<ChatScreen>
         if (_scrollController.hasClients) {
           _scrollController.animateTo(
             0,
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeOut,
+            duration: AppTheme.durationSlow,
+            curve: AppTheme.curve,
           );
         }
       });
@@ -1422,7 +1359,6 @@ class _ChatScreenState extends State<ChatScreen>
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Message not sent. $reason'),
-          behavior: SnackBarBehavior.floating,
           action: SnackBarAction(
             label: 'Retry',
             onPressed: () => _send(text, reply: reply, isRetry: true),
@@ -1677,38 +1613,33 @@ class _MessageBubbleState extends State<_MessageBubble> {
     if (!_deleted && known != null && known.isOk && known.expense != null) {
       return _noticeCard(known, colors, timeStr);
     }
-    final bool isEncrypted = data['encrypted'] == true && !_deleted;
     final edited = data['editedAt'] != null && !_deleted;
-    final metaColor = isMe ? Colors.white.withAlpha(170) : colors.textSecondary;
+    final metaColor = isMe
+        ? colors.onBubbleSent.withAlpha(190)
+        : colors.textMuted;
+    final metaStyle = AppTextStyles.labelSmall.copyWith(
+      fontSize: 11,
+      color: metaColor,
+    );
     final canSwipe = widget.canInteract && !_deleted;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    const r = Radius.circular(AppTheme.radiusBubble);
+    const tail = Radius.circular(6);
 
+    // Sent bubbles are the one filled accent surface in the app.
     final bubble = Container(
-      constraints: BoxConstraints(maxWidth: 280.w),
-      padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 10.h),
+      constraints: BoxConstraints(
+        maxWidth: (MediaQuery.sizeOf(context).width * 0.78).clamp(0, 520),
+      ),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
       decoration: BoxDecoration(
-        gradient: isMe
-            ? LinearGradient(
-                colors: [colors.brandTeal, colors.secondary],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              )
-            : null,
-        color: isMe ? null : colors.surface,
+        color: isMe ? colors.bubbleSent : colors.bubbleReceived,
         borderRadius: BorderRadius.only(
-          topLeft: Radius.circular(18.r),
-          topRight: Radius.circular(18.r),
-          bottomLeft: isMe ? Radius.circular(18.r) : Radius.circular(4.r),
-          bottomRight: isMe ? Radius.circular(4.r) : Radius.circular(18.r),
+          topLeft: r,
+          topRight: r,
+          bottomLeft: isMe ? r : tail,
+          bottomRight: isMe ? tail : r,
         ),
-        boxShadow: [
-          BoxShadow(
-            color: (isMe ? colors.brandTeal : colors.textSecondary).withAlpha(
-              25,
-            ),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
       ),
       child: Column(
         crossAxisAlignment: isMe
@@ -1718,46 +1649,30 @@ class _MessageBubbleState extends State<_MessageBubble> {
           if (widget.showSenderName) ...[
             Text(
               sender.username,
-              style: TextStyle(
-                color: InitialsAvatar.colorFor(sender.username),
-                fontSize: 12.sp,
-                fontWeight: FontWeight.w700,
+              style: AppTextStyles.labelMedium.copyWith(
+                color: _senderColor(sender.username, isDark),
               ),
             ),
-            SizedBox(height: 2.h),
+            const SizedBox(height: 2),
           ],
           _deleted ? _tombstone(isMe, colors) : _content(isMe, colors),
-          SizedBox(height: 4.h),
-          // Time + status
+          const SizedBox(height: 4),
+          // Edited · time · tick
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (isEncrypted) ...[
-                Icon(
-                  Icons.lock_rounded,
-                  size: 10.r,
-                  color: isMe ? metaColor : colors.brandTeal,
-                ),
-                SizedBox(width: 3.w),
-              ],
               if (edited) ...[
-                Text(
-                  'edited',
-                  style: TextStyle(
-                    color: metaColor,
-                    fontSize: 10.sp,
-                    fontStyle: FontStyle.italic,
-                  ),
-                ),
-                SizedBox(width: 4.w),
+                Text('edited', style: metaStyle),
+                const SizedBox(width: 4),
               ],
-              Text(
-                timeStr,
-                style: TextStyle(color: metaColor, fontSize: 10.sp),
-              ),
+              Text(timeStr, style: metaStyle),
               if (widget.tick != null && !_deleted) ...[
-                SizedBox(width: 4.w),
-                MessageTicks(state: widget.tick!, color: metaColor),
+                const SizedBox(width: 4),
+                MessageTicks(
+                  state: widget.tick!,
+                  color: metaColor,
+                  onColor: colors.bubbleSent,
+                ),
               ],
             ],
           ),
@@ -1772,7 +1687,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
         final r = snap.data ?? const {};
         if (r.isEmpty || _deleted) return const SizedBox.shrink();
         return Padding(
-          padding: EdgeInsets.only(top: 4.h),
+          padding: const EdgeInsets.only(top: 4),
           child: ReactionChips(
             reactions: r,
             myUid: FirebaseAuth.instance.currentUser?.uid ?? '',
@@ -1790,18 +1705,18 @@ class _MessageBubbleState extends State<_MessageBubble> {
       mainAxisAlignment: isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        // Other user avatar (small)
-        if (!isMe) ...[
-          // Groups: avatar only on the first of a run, space otherwise.
-          if (!widget.isGroup || widget.showSenderName)
-            _ChatAvatar(
+        // Groups: the sender's avatar on the first of a run, space after.
+        // Direct chats need none: the header already says who it is.
+        if (!isMe && widget.isGroup) ...[
+          if (widget.showSenderName)
+            InitialsAvatar(
               photoUrl: sender.photoUrl,
               name: sender.username,
-              radius: 14.r,
+              radius: 14,
             )
           else
-            SizedBox(width: 28.r),
-          SizedBox(width: 6.w),
+            const SizedBox(width: 28),
+          const SizedBox(width: 8),
         ],
         Flexible(
           child: Column(
@@ -1820,13 +1735,16 @@ class _MessageBubbleState extends State<_MessageBubble> {
             ],
           ),
         ),
-        // My avatar (small)
-        if (isMe) ...[SizedBox(width: 6.w), _SelfAvatar(colors: colors)],
       ],
     );
 
     return Padding(
-      padding: EdgeInsets.symmetric(vertical: 3.h),
+      padding: EdgeInsets.only(
+        top: widget.showSenderName ? 8 : 2,
+        bottom: 2,
+        left: isMe ? 48 : 0,
+        right: isMe ? 0 : 48,
+      ),
       child: !canSwipe
           ? row
           : GestureDetector(
@@ -1844,19 +1762,19 @@ class _MessageBubbleState extends State<_MessageBubble> {
                   Opacity(
                     opacity: (_drag / _replyAt).clamp(0.0, 1.0),
                     child: Padding(
-                      padding: EdgeInsets.only(left: 4.w),
+                      padding: const EdgeInsets.only(left: 4),
                       child: Icon(
                         Icons.reply_rounded,
-                        color: colors.brandTeal,
-                        size: 22.r,
+                        color: colors.textMuted,
+                        size: 22,
                       ),
                     ),
                   ),
                   AnimatedContainer(
                     duration: _dragging
                         ? Duration.zero
-                        : const Duration(milliseconds: 180),
-                    curve: Curves.easeOut,
+                        : AppTheme.durationMedium,
+                    curve: AppTheme.curve,
                     transform: Matrix4.translationValues(_drag, 0, 0),
                     child: row,
                   ),
@@ -1866,8 +1784,16 @@ class _MessageBubbleState extends State<_MessageBubble> {
     );
   }
 
+  /// Sender label colour in groups: the avatar's hue, at a lightness that
+  /// passes 4.5:1 on the received bubble in either theme.
+  static Color _senderColor(String name, bool isDark) => HSLColor.fromColor(
+    InitialsAvatar.colorFor(name),
+  ).withLightness(isDark ? 0.74 : 0.36).toColor();
+
   Widget _tombstone(bool isMe, AppColors colors) {
-    final color = (isMe ? Colors.white : colors.textPrimary).withAlpha(200);
+    final color = isMe
+        ? colors.onBubbleSent.withAlpha(200)
+        : colors.textSecondary;
     final text = isMe ? 'You deleted this message' : 'This message was deleted';
     return Semantics(
       label: text,
@@ -1875,17 +1801,12 @@ class _MessageBubbleState extends State<_MessageBubble> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.block_rounded, size: 14.r, color: color),
-          SizedBox(width: 6.w),
+          Icon(Icons.block_rounded, size: 16, color: color),
+          const SizedBox(width: 6),
           Flexible(
             child: Text(
               text,
-              style: TextStyle(
-                color: color,
-                fontSize: 13.sp,
-                fontStyle: FontStyle.italic,
-                height: 1.4,
-              ),
+              style: AppTextStyles.bodyMedium.copyWith(color: color),
             ),
           ),
         ],
@@ -1900,15 +1821,14 @@ class _MessageBubbleState extends State<_MessageBubble> {
       builder: (context, snapshot) {
         final result = snapshot.data;
         if (result != null) _result = result;
-        final baseColor = isMe ? Colors.white : colors.textPrimary;
+        final baseColor = isMe ? colors.onBubbleSent : colors.textPrimary;
+        final dimColor = isMe
+            ? colors.onBubbleSent.withAlpha(200)
+            : colors.textSecondary;
         if (result == null) {
           return Text(
             'Decrypting…',
-            style: TextStyle(
-              color: baseColor.withAlpha(180),
-              fontSize: 14.sp,
-              height: 1.4,
-            ),
+            style: AppTextStyles.bodyLarge.copyWith(color: dimColor),
           );
         }
         if (!result.isOk) {
@@ -1918,21 +1838,12 @@ class _MessageBubbleState extends State<_MessageBubble> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  Icons.lock_outline_rounded,
-                  size: 14.r,
-                  color: baseColor.withAlpha(200),
-                ),
-                SizedBox(width: 6.w),
+                Icon(Icons.lock_outline_rounded, size: 16, color: dimColor),
+                const SizedBox(width: 6),
                 Flexible(
                   child: Text(
                     result.displayText,
-                    style: TextStyle(
-                      color: baseColor.withAlpha(220),
-                      fontSize: 13.sp,
-                      fontStyle: FontStyle.italic,
-                      height: 1.4,
-                    ),
+                    style: AppTextStyles.bodyMedium.copyWith(color: dimColor),
                   ),
                 ),
               ],
@@ -1963,7 +1874,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
               ),
             FormattedText(
               result.text ?? '',
-              style: TextStyle(color: baseColor, fontSize: 14.sp, height: 1.4),
+              style: AppTextStyles.bodyLarge.copyWith(color: baseColor),
             ),
           ],
         );
@@ -1981,11 +1892,11 @@ class _MessageBubbleState extends State<_MessageBubble> {
         : '$who ${t[0].toLowerCase()}${t.substring(1)}';
     final open = widget.onOpenExpense;
     return Padding(
-      padding: EdgeInsets.symmetric(vertical: 6.h),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Center(
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxWidth: MediaQuery.of(context).size.width * 0.85,
+            maxWidth: MediaQuery.sizeOf(context).width * 0.85,
           ),
           child: Semantics(
             button: open != null,
@@ -1996,45 +1907,43 @@ class _MessageBubbleState extends State<_MessageBubble> {
             child: Material(
               color: colors.surface,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12.r),
-                side: BorderSide(color: colors.brandTeal.withAlpha(60)),
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(color: colors.border),
               ),
               child: InkWell(
-                borderRadius: BorderRadius.circular(12.r),
+                borderRadius: BorderRadius.circular(12),
                 onTap: open == null ? null : () => open(r.expense!.id),
                 onLongPress: () => widget.onActions(r, const {}),
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 48),
                   child: Padding(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: 12.w,
-                      vertical: 8.h,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
-                          Icons.receipt_long_rounded,
-                          size: 18.r,
-                          color: colors.brandTeal,
+                          Icons.receipt_long_outlined,
+                          size: 18,
+                          color: colors.textSecondary,
                         ),
-                        SizedBox(width: 8.w),
+                        const SizedBox(width: 8),
                         Flexible(
                           child: Text(
                             text,
-                            style: TextStyle(
-                              fontSize: 13.sp,
+                            style: AppTextStyles.bodyMedium.copyWith(
                               color: colors.textPrimary,
-                              fontWeight: FontWeight.w500,
                             ),
                           ),
                         ),
-                        SizedBox(width: 8.w),
+                        const SizedBox(width: 8),
                         Text(
                           time,
-                          style: TextStyle(
-                            fontSize: 10.sp,
-                            color: colors.textSecondary,
+                          style: AppTextStyles.labelSmall.copyWith(
+                            fontSize: 11,
+                            color: colors.textMuted,
                           ),
                         ),
                       ],
@@ -2083,37 +1992,25 @@ class _DateDivider extends StatelessWidget {
     }
 
     return Padding(
-      padding: EdgeInsets.symmetric(vertical: 12.h),
-      child: Row(
-        children: [
-          Expanded(child: Divider(color: colors.textSecondary.withAlpha(40))),
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: 10.w),
-            child: Container(
-              padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 4.h),
-              decoration: BoxDecoration(
-                color: colors.textSecondary.withAlpha(20),
-                borderRadius: BorderRadius.circular(20.r),
-              ),
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontSize: 11.sp,
-                  color: colors.textSecondary,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
+      padding: const EdgeInsets.fromLTRB(0, 16, 0, 8),
+      child: Center(
+        child: Semantics(
+          header: true,
+          child: Text(
+            label,
+            style: AppTextStyles.labelSmall.copyWith(
+              color: colors.textMuted,
+              fontWeight: FontWeight.w500,
             ),
           ),
-          Expanded(child: Divider(color: colors.textSecondary.withAlpha(40))),
-        ],
+        ),
       ),
     );
   }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Avatar helpers
+// Avatar helper
 // ─────────────────────────────────────────────────────────────────────────────
 class _ChatAvatar extends StatelessWidget {
   final String? photoUrl;
@@ -2127,60 +2024,8 @@ class _ChatAvatar extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final initials = name.isNotEmpty ? name[0].toUpperCase() : '?';
-    final hue = (initials.codeUnitAt(0) * 47) % 360;
-    final bgColor = HSLColor.fromAHSL(1, hue.toDouble(), 0.55, 0.45).toColor();
-
-    final image = avatarImageProvider(photoUrl);
-    return CircleAvatar(
-      radius: radius,
-      backgroundColor: bgColor,
-      backgroundImage: image,
-      child: image == null
-          ? Text(
-              initials,
-              style: TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.w700,
-                fontSize: (radius * 0.7).sp,
-              ),
-            )
-          : null,
-    );
-  }
-}
-
-class _SelfAvatar extends StatelessWidget {
-  final AppColors colors;
-
-  const _SelfAvatar({required this.colors});
-
-  @override
-  Widget build(BuildContext context) {
-    return Obx(() {
-      final auth = AuthController.to;
-      final name = auth.myUsername.value;
-      final initial = name.isNotEmpty ? name[0].toUpperCase() : 'M';
-      final image = avatarImageProvider(auth.myPhotoUrl.value);
-
-      return CircleAvatar(
-        radius: 14.r,
-        backgroundColor: colors.primary.withAlpha(30),
-        backgroundImage: image,
-        child: image == null
-            ? Text(
-                initial,
-                style: TextStyle(
-                  color: colors.primary,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 12.sp,
-                ),
-              )
-            : null,
-      );
-    });
-  }
+  Widget build(BuildContext context) =>
+      InitialsAvatar(photoUrl: photoUrl, name: name, radius: radius);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2204,17 +2049,18 @@ class _KeyChangedBanner extends StatelessWidget {
       container: true,
       child: Container(
         width: double.infinity,
-        margin: EdgeInsets.fromLTRB(12.w, 10.h, 12.w, 0),
-        padding: EdgeInsets.fromLTRB(14.w, 10.h, 6.w, 10.h),
+        margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+        padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),
         decoration: BoxDecoration(
-          color: colors.error.withAlpha(22),
-          borderRadius: BorderRadius.circular(12.r),
-          border: Border.all(color: colors.error.withAlpha(90)),
+          color: colors.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: colors.error.withAlpha(120)),
         ),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(Icons.gpp_maybe_rounded, size: 20.r, color: colors.error),
-            SizedBox(width: 10.w),
+            Icon(Icons.gpp_maybe_outlined, size: 20, color: colors.error),
+            const SizedBox(width: 12),
             Expanded(
               child: Text(
                 names.length == 1
@@ -2226,68 +2072,20 @@ class _KeyChangedBanner extends StatelessWidget {
                           'happens when someone reinstalls KrushChat or signs '
                           'in on a new phone. Sending is paused until you tap '
                           'OK.',
-                style: TextStyle(
-                  fontSize: 12.sp,
-                  height: 1.4,
+                style: AppTextStyles.bodyMedium.copyWith(
+                  fontSize: 13,
                   color: colors.textPrimary,
                 ),
               ),
             ),
-            SizedBox(width: 4.w),
             // TextButton keeps a 48dp minimum touch target.
             TextButton(
               onPressed: onAcknowledge,
-              child: Text(
-                'OK',
-                style: TextStyle(
-                  color: colors.error,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13.sp,
-                ),
-              ),
+              style: TextButton.styleFrom(foregroundColor: colors.error),
+              child: const Text('OK'),
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// E2EE Notice Banner
-// ─────────────────────────────────────────────────────────────────────────────
-class _E2eeNoticeBanner extends StatelessWidget {
-  final AppColors colors;
-
-  const _E2eeNoticeBanner({required this.colors});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: EdgeInsets.symmetric(horizontal: 20.w, vertical: 4.h),
-      padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 8.h),
-      decoration: BoxDecoration(
-        color: colors.brandTeal.withAlpha(15),
-        borderRadius: BorderRadius.circular(12.r),
-        border: Border.all(color: colors.brandTeal.withAlpha(40), width: 1),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.lock_rounded, size: 14.r, color: colors.brandTeal),
-          SizedBox(width: 8.w),
-          Flexible(
-            child: Text(
-              'Messages are end-to-end encrypted. Nobody outside of this chat can read them.',
-              style: TextStyle(
-                fontSize: 11.sp,
-                color: colors.textSecondary,
-                height: 1.3,
-              ),
-              textAlign: TextAlign.center,
-            ),
-          ),
-        ],
       ),
     );
   }

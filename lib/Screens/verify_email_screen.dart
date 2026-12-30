@@ -3,12 +3,12 @@ import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:krushchat/Services/authentication.dart';
 import 'package:krushchat/Services/email_verification_service.dart';
 import 'package:krushchat/controllers/auth_controller.dart';
 import 'package:krushchat/theme/app_colors.dart';
+import 'package:krushchat/theme/app_text_styles.dart';
 import 'package:krushchat/theme/app_theme.dart';
 
 /// Shown by the root auth gate while an email/password account's address is
@@ -253,45 +253,39 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen>
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<AppColors>()!;
-    final text = Theme.of(context).textTheme;
     final busy = _verifying || _leaving;
     final canVerify = !busy && (_confirmed || _code.text.length == _codeLength);
     const tabular = [FontFeature.tabularFigures()];
 
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: SafeArea(
         child: ListView(
-          padding: EdgeInsets.symmetric(
-            horizontal: AppTheme.spacingLg.w,
-            vertical: AppTheme.spacingXl.h,
+          padding: const EdgeInsets.fromLTRB(
+            AppTheme.spacingLg,
+            AppTheme.spacingXl,
+            AppTheme.spacingLg,
+            AppTheme.spacingLg,
           ),
           children: [
-            Container(
-              width: 56.w,
-              height: 56.w,
-              decoration: BoxDecoration(
-                color: colors.primary.withAlpha(24),
-                borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-              ),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
               child: Icon(
                 Icons.mark_email_unread_outlined,
-                color: colors.primary,
-                size: 30.sp,
+                size: 40,
+                color: colors.textPrimary,
               ),
             ),
-            SizedBox(height: AppTheme.spacingMd.h),
+            const SizedBox(height: AppTheme.spacingMd),
             Semantics(
               header: true,
               child: Text(
                 'Check your email',
-                style: text.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w700,
+                style: AppTextStyles.headlineMedium.copyWith(
                   color: colors.textPrimary,
                 ),
               ),
             ),
-            SizedBox(height: AppTheme.spacingSm.h),
+            const SizedBox(height: AppTheme.spacingSm),
             Text.rich(
               TextSpan(
                 text: 'We sent a 6-digit code to ',
@@ -299,7 +293,7 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen>
                   TextSpan(
                     text: _email,
                     style: TextStyle(
-                      fontWeight: FontWeight.w600,
+                      fontWeight: FontWeight.w500,
                       color: colors.textPrimary,
                     ),
                   ),
@@ -308,12 +302,11 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen>
                   ),
                 ],
               ),
-              style: text.bodyLarge?.copyWith(
+              style: AppTextStyles.bodyMedium.copyWith(
                 color: colors.textSecondary,
-                height: 1.5,
               ),
             ),
-            SizedBox(height: AppTheme.spacingLg.h),
+            const SizedBox(height: AppTheme.spacingLg),
 
             AutofillGroup(
               child: TextField(
@@ -332,12 +325,10 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen>
                 enableSuggestions: false,
                 autocorrect: false,
                 onSubmitted: (_) => _verify(),
-                style: TextStyle(
-                  fontSize: 26.sp,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 10,
+                style: AppTextStyles.amount.copyWith(
+                  fontSize: 24,
+                  height: 1.3,
                   color: colors.textPrimary,
-                  fontFeatures: tabular,
                 ),
                 decoration: InputDecoration(
                   labelText: 'Verification code',
@@ -350,50 +341,36 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen>
                 ),
               ),
             ),
-            SizedBox(height: AppTheme.spacingLg.h),
+            const SizedBox(height: AppTheme.spacingLg),
 
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                onPressed: canVerify
-                    ? (_confirmed ? _continue : _verify)
-                    : null,
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(52),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                  ),
-                ),
-                child: _verifying
-                    ? Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          SizedBox(
-                            width: 18.w,
-                            height: 18.w,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.2,
-                              color: Theme.of(context).colorScheme.onPrimary,
-                            ),
+            FilledButton(
+              onPressed: canVerify ? (_confirmed ? _continue : _verify) : null,
+              child: _verifying
+                  ? Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            // Disabled foreground: shows on the disabled fill.
+                            color: colors.textMuted,
                           ),
-                          SizedBox(width: AppTheme.spacingSm.w),
-                          const Text('Verifying…'),
-                        ],
-                      )
-                    : Text(
-                        _confirmed ? 'Continue' : 'Verify',
-                        style: TextStyle(
-                          fontSize: 16.sp,
-                          fontWeight: FontWeight.w700,
                         ),
-                      ),
-              ),
+                        const SizedBox(width: AppTheme.spacingSm),
+                        const Text('Verifying…'),
+                      ],
+                    )
+                  : Text(_confirmed ? 'Continue' : 'Verify'),
             ),
-            SizedBox(height: AppTheme.spacingSm.h),
+            const SizedBox(height: AppTheme.spacingSm),
 
             // Resend, with a countdown while the cooldown runs.
             ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 48),
+              constraints: const BoxConstraints(
+                minHeight: AppTheme.controlHeight,
+              ),
               child: TextButton(
                 onPressed: (_resendIn > 0 || _sending || busy || _confirmed)
                     ? null
@@ -419,15 +396,17 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen>
                           _statusIsError
                               ? Icons.error_outline_rounded
                               : Icons.check_circle_outline_rounded,
-                          size: 18.sp,
-                          color: _statusIsError ? colors.error : colors.primary,
+                          size: AppTheme.iconSizeSm,
+                          color: _statusIsError
+                              ? colors.error
+                              : colors.textSecondary,
                         ),
-                        SizedBox(width: AppTheme.spacingXs.w),
+                        const SizedBox(width: AppTheme.spacingSm),
                         Flexible(
                           child: Text(
                             _status!,
                             textAlign: TextAlign.center,
-                            style: text.bodyMedium?.copyWith(
+                            style: AppTextStyles.bodyMedium.copyWith(
                               color: colors.textPrimary,
                             ),
                           ),
@@ -436,23 +415,30 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen>
                     ),
             ),
 
-            SizedBox(height: AppTheme.spacingXl.h),
-            Divider(color: colors.textSecondary.withAlpha(60)),
-            SizedBox(height: AppTheme.spacingSm.h),
+            const SizedBox(height: AppTheme.spacingXl),
+            Divider(color: colors.border, height: 1),
+            const SizedBox(height: AppTheme.spacingMd),
             Text(
               'Wrong email address?',
               textAlign: TextAlign.center,
-              style: text.bodyMedium?.copyWith(color: colors.textSecondary),
+              style: AppTextStyles.bodyMedium.copyWith(
+                color: colors.textSecondary,
+              ),
             ),
+            const SizedBox(height: AppTheme.spacingXs),
             ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 48),
+              constraints: const BoxConstraints(
+                minHeight: AppTheme.controlHeight,
+              ),
               child: TextButton(
                 onPressed: busy ? null : _useDifferentEmail,
                 child: const Text('Use a different email'),
               ),
             ),
             ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 48),
+              constraints: const BoxConstraints(
+                minHeight: AppTheme.controlHeight,
+              ),
               child: TextButton(
                 onPressed: busy ? null : _signOut,
                 style: TextButton.styleFrom(

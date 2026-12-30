@@ -238,14 +238,16 @@ void main() {
       expect(s.values.fold(0, (x, y) => x + y), 100001);
       expect(s, {'c': 33330, 'a': 33330, 'b': 33341});
       // 1 paisa three ways: the single unit goes to the first uid.
-      expect(
-        Ledger.percentSplit(1, {'z': 3334, 'y': 3333, 'x': 3333}),
-        {'z': 1, 'y': 0, 'x': 0},
-      );
-      expect(
-        Ledger.percentSplit(1, {'y': 3333, 'x': 3333, 'z': 3334}),
-        {'y': 0, 'x': 0, 'z': 1},
-      );
+      expect(Ledger.percentSplit(1, {'z': 3334, 'y': 3333, 'x': 3333}), {
+        'z': 1,
+        'y': 0,
+        'x': 0,
+      });
+      expect(Ledger.percentSplit(1, {'y': 3333, 'x': 3333, 'z': 3334}), {
+        'y': 0,
+        'x': 0,
+        'z': 1,
+      });
     });
 
     test('order of keys does not change the result', () {

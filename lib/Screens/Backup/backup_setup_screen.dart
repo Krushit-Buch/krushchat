@@ -4,12 +4,12 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:krushchat/Screens/Backup/backup_widgets.dart';
 import 'package:krushchat/Services/key_backup_crypto.dart';
 import 'package:krushchat/Services/key_backup_service.dart';
 import 'package:krushchat/theme/app_colors.dart';
+import 'package:krushchat/theme/app_text_styles.dart';
 import 'package:krushchat/theme/app_theme.dart';
 import 'package:krushchat/utils/secure_screen.dart';
 
@@ -223,19 +223,17 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
         if (!didPop && !_saving) setState(() => _step = _Step.choose);
       },
       child: Scaffold(
-        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         appBar: AppBar(
           title: Text(widget.replacing ? 'Replace backup' : 'Chat backup'),
         ),
         body: SafeArea(
           child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 220),
+            duration: AppTheme.durationMedium,
+            switchInCurve: AppTheme.curve,
+            switchOutCurve: AppTheme.curve,
             child: ListView(
               key: ValueKey(_step),
-              padding: EdgeInsets.symmetric(
-                horizontal: AppTheme.spacingLg.w,
-                vertical: AppTheme.spacingLg.h,
-              ),
+              padding: const EdgeInsets.all(AppTheme.spacingLg),
               children: switch (_step) {
                 _Step.choose => _choose(context),
                 _Step.recoveryKey => _showKey(context),
@@ -249,9 +247,9 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
   }
 
   List<Widget> _choose(BuildContext context) {
+    final colors = Theme.of(context).extension<AppColors>()!;
     return [
       const BackupHeader(
-        icon: Icons.shield_outlined,
         title: 'Back up your chats',
         body:
             'Your messages are end-to-end encrypted with keys stored only '
@@ -259,7 +257,7 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
             'so you can read your chats on a new phone or after reinstalling.',
       ),
       if (widget.replacing) ...[
-        SizedBox(height: AppTheme.spacingMd.h),
+        const SizedBox(height: AppTheme.spacingMd),
         const BackupNote(
           warning: true,
           text:
@@ -269,17 +267,15 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
               'deleting them.',
         ),
       ],
-      SizedBox(height: AppTheme.spacingLg.h),
+      const SizedBox(height: AppTheme.spacingLg),
       Semantics(
         header: true,
         child: Text(
           'How do you want to protect it?',
-          style: Theme.of(
-            context,
-          ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+          style: AppTextStyles.titleMedium.copyWith(color: colors.textPrimary),
         ),
       ),
-      SizedBox(height: AppTheme.spacingSm.h),
+      const SizedBox(height: AppTheme.spacing12),
       RadioGroup<KeyBackupMethod>(
         groupValue: _method,
         onChanged: (m) => setState(() => _method = m ?? _method),
@@ -288,19 +284,18 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
             _MethodCard(
               value: KeyBackupMethod.recoveryKey,
               selected: _method == KeyBackupMethod.recoveryKey,
-              icon: Icons.key_rounded,
-              title: 'Recovery key (recommended)',
+              title: 'Recovery key',
+              tag: 'Recommended',
               body:
                   'We create a strong 32-character key. Save it in a '
                   'password manager or write it down.',
               onTap: () =>
                   setState(() => _method = KeyBackupMethod.recoveryKey),
             ),
-            SizedBox(height: AppTheme.spacingSm.h),
+            const SizedBox(height: AppTheme.spacing12),
             _MethodCard(
               value: KeyBackupMethod.passphrase,
               selected: _method == KeyBackupMethod.passphrase,
-              icon: Icons.password_rounded,
               title: 'Passphrase',
               body:
                   'A phrase you choose, at least '
@@ -311,14 +306,14 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
           ],
         ),
       ),
-      SizedBox(height: AppTheme.spacingLg.h),
-      BackupPrimaryButton(label: 'Continue', onPressed: _next),
-      SizedBox(height: AppTheme.spacingMd.h),
+      const SizedBox(height: AppTheme.spacingMd),
       const BackupNote(
         text:
             'KrushChat never sees your recovery key or passphrase. If you '
             'lose it, nobody can unlock your backup, not even us.',
       ),
+      const SizedBox(height: AppTheme.spacingLg),
+      BackupPrimaryButton(label: 'Continue', onPressed: _next),
     ];
   }
 
@@ -327,16 +322,16 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
     final shown = KeyBackupCrypto.formatRecoveryKey(_recoveryKey);
     return [
       const BackupHeader(
-        icon: Icons.key_rounded,
+        icon: Icons.key_outlined,
         title: 'Save your recovery key',
         body:
             'You\'ll need this key to restore your chats. Store it '
             'somewhere safe, like a password manager.',
       ),
-      SizedBox(height: AppTheme.spacingLg.h),
+      const SizedBox(height: AppTheme.spacingLg),
       HiddenWhileCaptured(
         color: colors.textSecondary,
-        borderColor: colors.textSecondary.withAlpha(60),
+        borderColor: colors.border,
         radius: AppTheme.radiusMd,
         child: Semantics(
           label: 'Recovery key',
@@ -344,18 +339,17 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
           child: Container(
             padding: const EdgeInsets.all(AppTheme.spacingMd),
             decoration: BoxDecoration(
-              color: colors.surface,
+              color: colors.surfaceRaised,
               borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-              border: Border.all(color: colors.textSecondary.withAlpha(60)),
             ),
             child: ExcludeSemantics(
               child: SelectableText(
                 shown.replaceAll('-', ' - '),
                 textAlign: TextAlign.center,
-                style: recoveryKeyFont.copyWith(
-                  fontSize: 17.sp,
+                style: AppTextStyles.code.copyWith(
+                  fontSize: 17,
                   height: 1.7,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.w500,
                   color: colors.textPrimary,
                 ),
               ),
@@ -364,27 +358,24 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
         ),
       ),
       if (defaultTargetPlatform == TargetPlatform.android) ...[
-        SizedBox(height: AppTheme.spacingXs.h),
+        const SizedBox(height: AppTheme.spacingSm),
         Text(
           'Screenshots are off on this screen. Write the key down or copy '
           'it into a password manager.',
           textAlign: TextAlign.center,
-          style: TextStyle(color: colors.textSecondary, fontSize: 13.sp),
-        ),
-      ],
-      SizedBox(height: AppTheme.spacingSm.h),
-      OutlinedButton.icon(
-        onPressed: _saving ? null : _copy,
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size.fromHeight(48),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+          style: AppTextStyles.labelSmall.copyWith(
+            color: colors.textSecondary,
+            height: 1.4,
           ),
         ),
-        icon: const Icon(Icons.copy_rounded, size: 18),
+      ],
+      const SizedBox(height: AppTheme.spacing12),
+      OutlinedButton.icon(
+        onPressed: _saving ? null : _copy,
+        icon: const Icon(Icons.copy_rounded, size: AppTheme.iconSizeSm),
         label: const Text('Copy key'),
       ),
-      SizedBox(height: AppTheme.spacingMd.h),
+      const SizedBox(height: AppTheme.spacingMd),
       CheckboxListTile(
         value: _savedIt,
         onChanged: _saving ? null : (v) => setState(() => _savedIt = v!),
@@ -393,16 +384,17 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
         title: const Text('I\'ve saved my recovery key somewhere safe'),
       ),
       if (_error != null) ...[
-        SizedBox(height: AppTheme.spacingSm.h),
+        const SizedBox(height: AppTheme.spacingSm),
         _ErrorText(_error!),
       ],
-      SizedBox(height: AppTheme.spacingMd.h),
+      const SizedBox(height: AppTheme.spacingMd),
       BackupPrimaryButton(
         label: 'Turn on backup',
         busy: _saving,
         busyLabel: 'Saving…',
         onPressed: _savedIt ? _save : null,
       ),
+      const SizedBox(height: AppTheme.spacingSm),
       BackupTextButton(
         label: 'Back',
         onPressed: _saving ? null : () => setState(() => _step = _Step.choose),
@@ -411,7 +403,6 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
   }
 
   List<Widget> _passphrase(BuildContext context) {
-    final colors = Theme.of(context).extension<AppColors>()!;
     InputDecoration deco(String label, String? error, {String? helper}) =>
         InputDecoration(
           labelText: label,
@@ -419,11 +410,6 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
           helperMaxLines: 2,
           errorText: error,
           errorMaxLines: 3,
-          prefixIcon: Icon(
-            Icons.password_rounded,
-            size: 20,
-            color: colors.textSecondary,
-          ),
           suffixIcon: IconButton(
             tooltip: _obscure ? 'Show passphrase' : 'Hide passphrase',
             icon: Icon(
@@ -437,13 +423,13 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
 
     return [
       const BackupHeader(
-        icon: Icons.password_rounded,
+        icon: Icons.password_outlined,
         title: 'Choose a passphrase',
         body:
             'Use a few unrelated words, like "purple tiger rides 42". '
             'Don\'t reuse a password from another account.',
       ),
-      SizedBox(height: AppTheme.spacingLg.h),
+      const SizedBox(height: AppTheme.spacingLg),
       AutofillGroup(
         child: Column(
           children: [
@@ -470,7 +456,7 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
                     'characters.',
               ),
             ),
-            SizedBox(height: AppTheme.spacingMd.h),
+            const SizedBox(height: AppTheme.spacingMd),
             TextField(
               controller: _confirm,
               focusNode: _confirmFocus,
@@ -494,16 +480,17 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
         ),
       ),
       if (_error != null) ...[
-        SizedBox(height: AppTheme.spacingMd.h),
+        const SizedBox(height: AppTheme.spacingMd),
         _ErrorText(_error!),
       ],
-      SizedBox(height: AppTheme.spacingLg.h),
+      const SizedBox(height: AppTheme.spacingLg),
       BackupPrimaryButton(
         label: 'Turn on backup',
         busy: _saving,
         busyLabel: 'Securing your keys…',
         onPressed: _save,
       ),
+      const SizedBox(height: AppTheme.spacingSm),
       BackupTextButton(
         label: 'Back',
         onPressed: _saving ? null : () => setState(() => _step = _Step.choose),
@@ -512,37 +499,38 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
   }
 }
 
+/// One backup method as a radio card. Unselected: surface with a hairline.
+/// Selected: accent border and a quiet accent fill.
 class _MethodCard extends StatelessWidget {
   const _MethodCard({
     required this.value,
     required this.selected,
-    required this.icon,
     required this.title,
     required this.body,
     required this.onTap,
+    this.tag,
   });
 
   final KeyBackupMethod value;
   final bool selected;
-  final IconData icon;
   final String title;
+
+  /// Muted note after the title, e.g. "Recommended".
+  final String? tag;
   final String body;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<AppColors>()!;
-    final text = Theme.of(context).textTheme;
     // One announced control: radio state + title + description.
     return MergeSemantics(
       child: Material(
-        color: selected ? colors.primary.withAlpha(16) : colors.surface,
+        color: selected ? colors.primaryLight : colors.surface,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+          borderRadius: BorderRadius.circular(AppTheme.radiusLg),
           side: BorderSide(
-            color: selected
-                ? colors.primary
-                : colors.textSecondary.withAlpha(50),
+            color: selected ? colors.primary : colors.border,
             width: selected ? 1.5 : 1,
           ),
         ),
@@ -550,9 +538,11 @@ class _MethodCard extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(
-              vertical: AppTheme.spacingSm,
-              horizontal: AppTheme.spacingSm,
+            padding: const EdgeInsets.fromLTRB(
+              AppTheme.spacingXs,
+              AppTheme.spacingXs,
+              AppTheme.spacingMd,
+              AppTheme.spacingMd,
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -561,34 +551,36 @@ class _MethodCard extends StatelessWidget {
                 const SizedBox(width: AppTheme.spacingXs),
                 Expanded(
                   child: Padding(
-                    padding: const EdgeInsets.only(top: AppTheme.spacingSm),
+                    padding: const EdgeInsets.only(top: AppTheme.spacing12),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
+                        Wrap(
+                          spacing: AppTheme.spacingSm,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            Icon(icon, size: 18, color: colors.primary),
-                            const SizedBox(width: AppTheme.spacingXs),
-                            Flexible(
-                              child: Text(
-                                title,
-                                style: text.titleSmall?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                  color: colors.textPrimary,
-                                ),
+                            Text(
+                              title,
+                              style: AppTextStyles.titleMedium.copyWith(
+                                color: colors.textPrimary,
                               ),
                             ),
+                            if (tag != null)
+                              Text(
+                                tag!,
+                                style: AppTextStyles.labelSmall.copyWith(
+                                  color: colors.textMuted,
+                                ),
+                              ),
                           ],
                         ),
                         const SizedBox(height: AppTheme.spacingXs),
                         Text(
                           body,
-                          style: text.bodyMedium?.copyWith(
+                          style: AppTextStyles.bodyMedium.copyWith(
                             color: colors.textSecondary,
-                            height: 1.4,
                           ),
                         ),
-                        const SizedBox(height: AppTheme.spacingSm),
                       ],
                     ),
                   ),
@@ -611,7 +603,10 @@ class _ErrorText extends StatelessWidget {
     final colors = Theme.of(context).extension<AppColors>()!;
     return Semantics(
       liveRegion: true,
-      child: Text(message, style: TextStyle(color: colors.error, height: 1.4)),
+      child: Text(
+        message,
+        style: AppTextStyles.bodyMedium.copyWith(color: colors.error),
+      ),
     );
   }
 }

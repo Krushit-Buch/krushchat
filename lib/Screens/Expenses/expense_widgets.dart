@@ -1,13 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:intl/intl.dart';
 import 'package:krushchat/Services/ledger.dart';
 import 'package:krushchat/theme/app_colors.dart';
+import 'package:krushchat/theme/app_text_styles.dart';
 
 /// Shared bits of the expense screens (design.md → Expense tracker).
-
-const List<FontFeature> tabularFigures = [FontFeature.tabularFigures()];
 
 /// "12 Dec" (this year) or "12 Dec 2025".
 String shortDate(String ymd) {
@@ -40,7 +38,21 @@ class BalanceLook {
   /// "is owed ₹900.00" style status for someone in a list.
   final String theirs;
 
-  const BalanceLook._(this.icon, this.color, this.mine, this.theirs);
+  /// [theirs] without the amount ("is owed"), for rows that show the
+  /// amount in its own column.
+  final String verb;
+
+  /// [mine] without the amount ("You're owed").
+  final String mineVerb;
+
+  const BalanceLook._(
+    this.icon,
+    this.color,
+    this.mine,
+    this.theirs,
+    this.verb,
+    this.mineVerb,
+  );
 
   /// Some entries are still locked on this phone: no number to show.
   factory BalanceLook.unknown(AppColors colors) => BalanceLook._(
@@ -48,6 +60,8 @@ class BalanceLook {
     colors.textSecondary,
     'Can\'t show your balance until this phone can read every entry',
     'balance not available yet',
+    'balance not available yet',
+    'Balance not available yet',
   );
 
   factory BalanceLook.of(int balance, String currency, AppColors colors) {
@@ -58,6 +72,8 @@ class BalanceLook {
         colors.positive,
         'You\'re owed $money',
         'is owed $money',
+        'is owed',
+        'You\'re owed',
       );
     }
     if (balance < 0) {
@@ -66,6 +82,8 @@ class BalanceLook {
         colors.negative,
         'You owe $money',
         'owes $money',
+        'owes',
+        'You owe',
       );
     }
     return BalanceLook._(
@@ -73,6 +91,8 @@ class BalanceLook {
       colors.textSecondary,
       'All settled up',
       'settled up',
+      'settled up',
+      'All settled up',
     );
   }
 }
@@ -92,7 +112,6 @@ Future<String?> showCurrencySheet(BuildContext context, AppColors colors) {
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
-    backgroundColor: colors.surface,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setSheet) => SafeArea(
         child: ConstrainedBox(
@@ -104,22 +123,22 @@ Future<String?> showCurrencySheet(BuildContext context, AppColors colors) {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
-                padding: EdgeInsets.fromLTRB(20.w, 0, 20.w, 4.h),
-                child: Text(
-                  'Choose a currency',
-                  style: TextStyle(
-                    fontSize: 18.sp,
-                    fontWeight: FontWeight.w700,
-                    color: colors.textPrimary,
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    'Choose a currency',
+                    style: AppTextStyles.titleLarge.copyWith(
+                      color: colors.textPrimary,
+                    ),
                   ),
                 ),
               ),
               Padding(
-                padding: EdgeInsets.fromLTRB(20.w, 0, 20.w, 8.h),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                 child: Text(
                   'Everyone in this chat uses it. You can\'t change it later.',
-                  style: TextStyle(
-                    fontSize: 13.sp,
+                  style: AppTextStyles.bodyMedium.copyWith(
                     color: colors.textSecondary,
                   ),
                 ),
@@ -137,8 +156,7 @@ Future<String?> showCurrencySheet(BuildContext context, AppColors colors) {
                           title: Text('${c.key} · ${c.value.name}'),
                           secondary: Text(
                             c.value.symbol,
-                            style: TextStyle(
-                              fontSize: 15.sp,
+                            style: AppTextStyles.bodyLarge.copyWith(
                               color: colors.textSecondary,
                             ),
                           ),
@@ -148,11 +166,8 @@ Future<String?> showCurrencySheet(BuildContext context, AppColors colors) {
                 ),
               ),
               Padding(
-                padding: EdgeInsets.fromLTRB(20.w, 8.h, 20.w, 16.h),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                 child: FilledButton(
-                  style: FilledButton.styleFrom(
-                    minimumSize: Size.fromHeight(48.h),
-                  ),
                   onPressed: () => Navigator.pop(ctx, selected),
                   child: const Text('Continue'),
                 ),
@@ -200,16 +215,11 @@ class AmountField extends StatelessWidget {
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
       inputFormatters: [_allowed],
       onChanged: onChanged,
-      style: TextStyle(
-        fontSize: large ? 28.sp : 16.sp,
-        fontWeight: large ? FontWeight.w700 : FontWeight.w500,
-        fontFeatures: tabularFigures,
-      ),
+      style: AppTextStyles.amount.copyWith(fontSize: large ? 28 : 16),
       decoration: InputDecoration(
         labelText: label,
         prefixText: '$symbol ',
         errorText: errorText,
-        border: const OutlineInputBorder(),
       ),
     );
   }
@@ -254,7 +264,6 @@ Future<PaymentDraft?> showRecordPaymentSheet(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
-    backgroundColor: colors.surface,
     builder: (ctx) => _RecordPaymentSheet(
       colors: colors,
       currency: currency,
@@ -337,7 +346,6 @@ class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
       isExpanded: true,
       decoration: InputDecoration(
         labelText: label,
-        border: const OutlineInputBorder(),
         errorText: error ?? (_tried && value == null ? 'Pick someone' : null),
       ),
       items: [
@@ -353,28 +361,29 @@ class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
       ),
       child: SafeArea(
         child: SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(20.w, 0, 20.w, 16.h),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                widget.editing ? 'Edit payment' : 'Record a payment',
-                style: TextStyle(
-                  fontSize: 18.sp,
-                  fontWeight: FontWeight.w700,
-                  color: colors.textPrimary,
+              Semantics(
+                header: true,
+                child: Text(
+                  widget.editing ? 'Edit payment' : 'Record a payment',
+                  style: AppTextStyles.titleLarge.copyWith(
+                    color: colors.textPrimary,
+                  ),
                 ),
               ),
-              SizedBox(height: 16.h),
+              const SizedBox(height: 16),
               picker('From', _from, (v) => setState(() => _from = v)),
-              SizedBox(height: 12.h),
+              const SizedBox(height: 12),
               picker(
                 'To',
                 _to,
                 (v) => setState(() => _to = v),
                 error: _sameError,
               ),
-              SizedBox(height: 12.h),
+              const SizedBox(height: 12),
               AmountField(
                 controller: _amount,
                 currency: widget.currency,
@@ -382,38 +391,37 @@ class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
                     amountErr ?? (missingAmount ? 'Enter an amount' : null),
                 onChanged: (_) => setState(() {}),
               ),
-              SizedBox(height: 4.h),
+              const SizedBox(height: 4),
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.event_rounded),
+                minTileHeight: 56,
+                leading: const Icon(Icons.event_outlined),
                 title: const Text('Date'),
                 subtitle: Text(DateFormat('d MMM y').format(_date)),
                 onTap: _pickDate,
               ),
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Icon(
                     Icons.info_outline_rounded,
-                    size: 16.r,
+                    size: 18,
                     color: colors.textSecondary,
                   ),
-                  SizedBox(width: 6.w),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       'This only records a payment made outside KrushChat.',
-                      style: TextStyle(
-                        fontSize: 12.sp,
+                      style: AppTextStyles.labelSmall.copyWith(
                         color: colors.textSecondary,
+                        height: 1.5,
                       ),
                     ),
                   ),
                 ],
               ),
-              SizedBox(height: 16.h),
+              const SizedBox(height: 16),
               FilledButton(
-                style: FilledButton.styleFrom(
-                  minimumSize: Size.fromHeight(48.h),
-                ),
                 onPressed: () {
                   if (!ok) {
                     setState(() => _tried = true);
@@ -447,30 +455,37 @@ class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
   }
 }
 
-/// Square icon tile used in activity rows and the detail header.
+/// Neutral round badge behind an entry's icon (activity rows, detail
+/// header). The background never carries meaning; [color] tints only the
+/// glyph, and only for a real state (an entry that failed verification).
 class EntryIconTile extends StatelessWidget {
   final IconData icon;
-  final Color color;
+  final Color? color;
   final double size;
 
   const EntryIconTile({
     super.key,
     required this.icon,
-    required this.color,
+    this.color,
     this.size = 40,
   });
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).extension<AppColors>()!;
     return ExcludeSemantics(
       child: Container(
-        width: size.r,
-        height: size.r,
+        width: size,
+        height: size,
         decoration: BoxDecoration(
-          color: color.withAlpha(30),
-          borderRadius: BorderRadius.circular(10.r),
+          color: colors.surfaceRaised,
+          shape: BoxShape.circle,
         ),
-        child: Icon(icon, color: color, size: (size * 0.55).r),
+        child: Icon(
+          icon,
+          color: color ?? colors.textSecondary,
+          size: size >= 48 ? 24 : 20,
+        ),
       ),
     );
   }

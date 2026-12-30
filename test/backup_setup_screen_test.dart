@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:krushchat/Screens/Backup/backup_setup_screen.dart';
@@ -8,10 +7,8 @@ import 'package:krushchat/theme/app_theme.dart';
 
 // UI-only checks. Paths that reach Firebase (saving, restoring) are covered
 // by the emulator tests listed in docs/security.md, not here.
-Widget _host(Widget child) => ScreenUtilInit(
-  designSize: const Size(360, 800),
-  builder: (_, _) => GetMaterialApp(theme: AppTheme.light, home: child),
-);
+Widget _host(Widget child) =>
+    GetMaterialApp(theme: AppTheme.light, home: child);
 
 // The setup screen scrolls on a short test viewport.
 Future<void> _tap(WidgetTester tester, Finder f) async {
