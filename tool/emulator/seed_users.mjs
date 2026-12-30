@@ -2,7 +2,8 @@
 // sign in without the email-code step (the emulator sends no email).
 //
 //   firebase emulators:start --only auth,firestore --project krushchat-47a67
-//   node tool/emulator/seed_users.mjs
+//   node tool/emulator/seed_users.mjs            (Alice, Bob, Carol)
+//   SEED_SET=store node tool/emulator/seed_users.mjs   (store screenshots)
 //
 // Emulator only: refuses any host other than localhost. Safe to re-run.
 // These are throwaway test values, never real credentials.
@@ -14,11 +15,19 @@ if (!/^(localhost|127\.0\.0\.1):\d+$/.test(HOST)) {
 }
 
 const PASSWORD = 'emulator-only-pass-1';
-const USERS = [
-  { email: 'alice@example.test', displayName: 'Alice' },
-  { email: 'bob@example.test', displayName: 'Bob' },
-  { email: 'carol@example.test', displayName: 'Carol' },
-];
+// SEED_SET=store seeds the accounts used for Play Store screenshots
+// (see docs/play-store-checklist.md → Screenshots).
+const USERS = process.env.SEED_SET === 'store'
+  ? [
+      { email: 'rohan@example.test', displayName: 'Rohan Mehta' },
+      { email: 'maya@example.test', displayName: 'Maya Iyer' },
+      { email: 'arjun@example.test', displayName: 'Arjun Rao' },
+    ]
+  : [
+      { email: 'alice@example.test', displayName: 'Alice' },
+      { email: 'bob@example.test', displayName: 'Bob' },
+      { email: 'carol@example.test', displayName: 'Carol' },
+    ];
 
 const BASE = `http://${HOST}/identitytoolkit.googleapis.com/v1`;
 const post = async (path, body, admin = false) => {

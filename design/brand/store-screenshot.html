@@ -1,0 +1,47 @@
+<!doctype html>
+<!--
+  Google Play phone screenshot template (1080 x 1920, 9:16).
+  Rendered by `python3 tool/brand/make_icons.py` once per entry in its
+  STORE_SHOTS list: ?shot=raw/01-chats.png&title=...&sub=...
+  Raw captures in design/brand/store/raw/ come from the Pixel 9 Pro emulator
+  set to 1080x1920 @ 400 dpi with SystemUI demo mode (see
+  docs/play-store-checklist.md → Screenshots).
+  Play rules (help 9866151, read 2026-12-23): real in-app UI, caption no more
+  than 20% of the image, no device frames, no ranking/price/call-to-action
+  words, 24-bit PNG without alpha.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  * { margin: 0; box-sizing: border-box; }
+  html, body { width: 1080px; height: 1920px; overflow: hidden; }
+  body {
+    background: #24477A; color: #fff; position: relative;
+    font-family: -apple-system, "SF Pro Display", Roboto, "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  /* Caption band: the top 384 px (20%); the text itself takes about 8%. */
+  .cap { position: absolute; left: 96px; right: 96px; top: 116px; height: 232px; text-align: center; }
+  h1 { font-size: 68px; line-height: 1.12; font-weight: 500; letter-spacing: -0.5px; text-wrap: balance; }
+  p { margin-top: 20px; font-size: 34px; line-height: 1.3; color: #A9BFE3; text-wrap: balance; }
+  /* The real screen, 9:16, scaled to 832 x 1479. */
+  .shot {
+    position: absolute; left: 124px; top: 384px; width: 832px; height: 1479px;
+    border-radius: 44px; overflow: hidden; background: #fff;
+    box-shadow: 0 24px 64px rgba(10, 22, 40, 0.35);
+  }
+  .shot img { width: 100%; height: 100%; display: block; }
+</style>
+</head>
+<body>
+  <div class="cap"><h1 id="t"></h1><p id="s"></p></div>
+  <div class="shot"><img id="i" alt=""></div>
+  <script>
+    const q = new URLSearchParams(location.search);
+    document.getElementById('t').textContent = q.get('title') || '';
+    document.getElementById('s').textContent = q.get('sub') || '';
+    document.getElementById('i').src = 'store/' + (q.get('shot') || '');
+  </script>
+</body>
+</html>

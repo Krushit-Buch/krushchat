@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Launch screen: brand ink in both modes. The Flutter splash
+         (lib/widgets/launch_splash.dart) starts on the same colour, so the
+         hand-over is invisible. -->
+    <color name="launch_background">#24477A</color>
+    <!-- Behind the Flutter UI once running: AppColors.background (light).
+         Dark value in values-night. -->
+    <color name="window_background">#F7F7F6</color>
+    <!-- Adaptive launcher icon background + notification accent. -->
+    <color name="ic_launcher_background">#24477A</color>
+</resources>

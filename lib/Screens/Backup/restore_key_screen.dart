@@ -1,7 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:krushchat/Screens/Backup/backup_widgets.dart';
 import 'package:krushchat/Services/authentication.dart';
@@ -9,6 +8,7 @@ import 'package:krushchat/Services/key_backup_crypto.dart';
 import 'package:krushchat/Services/key_backup_service.dart';
 import 'package:krushchat/controllers/auth_controller.dart';
 import 'package:krushchat/theme/app_colors.dart';
+import 'package:krushchat/theme/app_text_styles.dart';
 import 'package:krushchat/theme/app_theme.dart';
 import 'package:krushchat/utils/secure_screen.dart';
 
@@ -220,15 +220,17 @@ class _RestoreKeyScreenState extends State<RestoreKeyScreen> {
 
   Widget _screen(BuildContext context) {
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: widget.fromSettings
           ? AppBar(title: const Text('Restore older messages'))
           : null,
       body: SafeArea(
         child: ListView(
-          padding: EdgeInsets.symmetric(
-            horizontal: AppTheme.spacingLg.w,
-            vertical: AppTheme.spacingXl.h,
+          // No app bar at sign-in: a little more room above the glyph.
+          padding: EdgeInsets.fromLTRB(
+            AppTheme.spacingLg,
+            widget.fromSettings ? AppTheme.spacingLg : AppTheme.spacingXl,
+            AppTheme.spacingLg,
+            AppTheme.spacingLg,
           ),
           children: _content(context),
         ),
@@ -239,13 +241,21 @@ class _RestoreKeyScreenState extends State<RestoreKeyScreen> {
   List<Widget> _content(BuildContext context) {
     if (widget.checkFailed) return _checkFailed();
     if (_loading) {
+      final colors = Theme.of(context).extension<AppColors>()!;
       return [
-        SizedBox(height: 120.h),
+        const SizedBox(height: 120),
         const Center(child: CircularProgressIndicator()),
-        SizedBox(height: AppTheme.spacingMd.h),
+        const SizedBox(height: AppTheme.spacingMd),
         Semantics(
           liveRegion: true,
-          child: const Center(child: Text('Looking for your chat backup…')),
+          child: Center(
+            child: Text(
+              'Looking for your chat backup…',
+              style: AppTextStyles.bodyMedium.copyWith(
+                color: colors.textSecondary,
+              ),
+            ),
+          ),
         ),
       ];
     }
@@ -259,21 +269,21 @@ class _RestoreKeyScreenState extends State<RestoreKeyScreen> {
     final colors = Theme.of(context).extension<AppColors>()!;
     return [
       BackupHeader(
-        icon: Icons.cloud_off_rounded,
+        icon: Icons.cloud_off_outlined,
         tone: colors.error,
         title: 'Couldn\'t check for a chat backup',
         body:
             'Connect to the internet so KrushChat can look for your chat '
             'backup before setting up encryption on this device.',
       ),
-      SizedBox(height: AppTheme.spacingLg.h),
+      const SizedBox(height: AppTheme.spacingLg),
       BackupPrimaryButton(
         label: 'Try again',
         busy: _leaving,
         busyLabel: 'Checking…',
         onPressed: () => _leave(AuthController.to.retryKeyRestoreCheck),
       ),
-      SizedBox(height: AppTheme.spacingSm.h),
+      const SizedBox(height: AppTheme.spacingSm),
       BackupTextButton(
         label: 'Continue without backup',
         onPressed: _busy ? null : _confirmSkip,
@@ -289,15 +299,15 @@ class _RestoreKeyScreenState extends State<RestoreKeyScreen> {
     final colors = Theme.of(context).extension<AppColors>()!;
     return [
       BackupHeader(
-        icon: Icons.cloud_off_rounded,
+        icon: Icons.cloud_off_outlined,
         tone: colors.error,
         title: 'Couldn\'t load your backup',
         body: _loadError!,
       ),
-      SizedBox(height: AppTheme.spacingLg.h),
+      const SizedBox(height: AppTheme.spacingLg),
       BackupPrimaryButton(label: 'Try again', onPressed: _load),
       if (!widget.fromSettings) ...[
-        SizedBox(height: AppTheme.spacingSm.h),
+        const SizedBox(height: AppTheme.spacingSm),
         BackupTextButton(
           label: 'Continue without backup',
           onPressed: _busy ? null : _confirmSkip,
@@ -309,14 +319,14 @@ class _RestoreKeyScreenState extends State<RestoreKeyScreen> {
   List<Widget> _unsupportedView() {
     return [
       const BackupHeader(
-        icon: Icons.system_update_rounded,
+        icon: Icons.system_update_outlined,
         title: 'Update KrushChat',
         body:
             'Your chat backup was made with a newer version of KrushChat. '
             'Update the app to restore it.',
       ),
       if (!widget.fromSettings) ...[
-        SizedBox(height: AppTheme.spacingLg.h),
+        const SizedBox(height: AppTheme.spacingLg),
         BackupTextButton(
           label: 'Continue without backup',
           onPressed: _busy ? null : _confirmSkip,
@@ -332,13 +342,13 @@ class _RestoreKeyScreenState extends State<RestoreKeyScreen> {
   List<Widget> _missingView() {
     return [
       const BackupHeader(
-        icon: Icons.cloud_queue_rounded,
+        icon: Icons.cloud_outlined,
         title: 'No chat backup found',
         body:
             'Your backup was turned off or deleted, so there is nothing to '
             'restore.',
       ),
-      SizedBox(height: AppTheme.spacingLg.h),
+      const SizedBox(height: AppTheme.spacingLg),
       BackupPrimaryButton(
         label: 'Continue',
         busy: _leaving,
@@ -354,7 +364,6 @@ class _RestoreKeyScreenState extends State<RestoreKeyScreen> {
     final what = _isPassphrase ? 'passphrase' : 'recovery key';
     return [
       BackupHeader(
-        icon: Icons.lock_open_rounded,
         title: widget.fromSettings
             ? 'Unlock older messages'
             : 'Restore your chats',
@@ -362,7 +371,7 @@ class _RestoreKeyScreenState extends State<RestoreKeyScreen> {
             'Your messages are end-to-end encrypted. Enter the $what you '
             'saved when you turned on chat backup.',
       ),
-      SizedBox(height: AppTheme.spacingLg.h),
+      const SizedBox(height: AppTheme.spacingLg),
       // iOS recording / mirroring: dots, so a typed key isn't captured.
       ValueListenableBuilder<bool>(
         valueListenable: SecureScreen.captured,
@@ -387,8 +396,8 @@ class _RestoreKeyScreenState extends State<RestoreKeyScreen> {
             if (_error != null) setState(() => _error = null);
           },
           style: _isPassphrase
-              ? TextStyle(color: colors.textPrimary)
-              : recoveryKeyFont.copyWith(color: colors.textPrimary),
+              ? AppTextStyles.bodyLarge.copyWith(color: colors.textPrimary)
+              : AppTextStyles.code.copyWith(color: colors.textPrimary),
           decoration: InputDecoration(
             labelText: _isPassphrase ? 'Passphrase' : 'Recovery key',
             hintText: _isPassphrase ? null : 'XXXX-XXXX-XXXX-…',
@@ -400,11 +409,6 @@ class _RestoreKeyScreenState extends State<RestoreKeyScreen> {
             helperMaxLines: 2,
             errorText: _error,
             errorMaxLines: 3,
-            prefixIcon: Icon(
-              _isPassphrase ? Icons.password_rounded : Icons.key_rounded,
-              size: 20,
-              color: colors.textSecondary,
-            ),
             suffixIcon: _isPassphrase
                 ? IconButton(
                     tooltip: _obscure ? 'Show passphrase' : 'Hide passphrase',
@@ -419,7 +423,13 @@ class _RestoreKeyScreenState extends State<RestoreKeyScreen> {
           ),
         ),
       ),
-      SizedBox(height: AppTheme.spacingLg.h),
+      const SizedBox(height: AppTheme.spacingMd),
+      BackupNote(
+        text:
+            'KrushChat never sees your $what. If it\'s lost, nobody can '
+            'unlock this backup.',
+      ),
+      const SizedBox(height: AppTheme.spacingLg),
       BackupPrimaryButton(
         label: 'Restore',
         busy: _restoring,
@@ -427,7 +437,7 @@ class _RestoreKeyScreenState extends State<RestoreKeyScreen> {
         onPressed: _restore,
       ),
       if (!widget.fromSettings) ...[
-        SizedBox(height: AppTheme.spacingSm.h),
+        const SizedBox(height: AppTheme.spacingSm),
         BackupTextButton(
           label: 'I don\'t have my $what',
           onPressed: _busy ? null : _confirmSkip,
@@ -437,12 +447,6 @@ class _RestoreKeyScreenState extends State<RestoreKeyScreen> {
           onPressed: _busy ? null : () => _leave(Authentication.logout),
         ),
       ],
-      SizedBox(height: AppTheme.spacingMd.h),
-      BackupNote(
-        text:
-            'KrushChat never sees your $what. If it\'s lost, nobody can '
-            'unlock this backup.',
-      ),
     ];
   }
 }

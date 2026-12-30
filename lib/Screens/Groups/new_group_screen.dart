@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:krushchat/Screens/chat_screen.dart';
 import 'package:krushchat/Services/group_service.dart';
 import 'package:krushchat/models/user_model.dart';
 import 'package:krushchat/theme/app_colors.dart';
+import 'package:krushchat/theme/app_text_styles.dart';
 import 'package:krushchat/utils/log.dart';
 import 'package:krushchat/widgets/initials_avatar.dart';
 
@@ -50,10 +50,7 @@ class _NewGroupScreenState extends State<NewGroupScreen> {
       );
       // Back to the chat list (drops the picker), then open the new group.
       Get.until((route) => route.isFirst);
-      Get.to(
-        () => ChatScreen.group(chatId: chatId, title: title),
-        transition: Transition.rightToLeft,
-      );
+      Get.to(() => ChatScreen.group(chatId: chatId, title: title));
     } on GroupException catch (e) {
       _snack(e.message);
     } catch (e) {
@@ -77,13 +74,12 @@ class _NewGroupScreenState extends State<NewGroupScreen> {
     return PopScope(
       canPop: !_creating,
       child: Scaffold(
-        backgroundColor: colors.background,
         appBar: AppBar(title: const Text('New group')),
         body: ListView(
-          padding: EdgeInsets.fromLTRB(20.w, 24.h, 20.w, 24.h),
+          padding: const EdgeInsets.fromLTRB(16, 24, 16, 24),
           children: [
-            Center(child: GroupAvatar(radius: 36.r)),
-            SizedBox(height: 24.h),
+            const Center(child: GroupAvatar(radius: 40)),
+            const SizedBox(height: 24),
             TextField(
               controller: _name,
               autofocus: true,
@@ -104,30 +100,30 @@ class _NewGroupScreenState extends State<NewGroupScreen> {
                     'Only members see the name. It\'s end-to-end encrypted.',
                 helperMaxLines: 2,
                 errorText: _error,
-                filled: true,
-                fillColor: colors.surface,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14.r),
-                ),
               ),
             ),
-            SizedBox(height: 20.h),
+            const SizedBox(height: 24),
             Semantics(
               header: true,
-              child: Text(
-                'MEMBERS · ${widget.members.length + 1}',
-                style: TextStyle(
-                  fontSize: 12.sp,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 1.2,
+              child: Text.rich(
+                TextSpan(
+                  text: 'Members',
+                  children: [
+                    TextSpan(
+                      text: ' · ${widget.members.length + 1}',
+                      style: TextStyle(color: colors.textMuted),
+                    ),
+                  ],
+                ),
+                style: AppTextStyles.sectionLabel.copyWith(
                   color: colors.textSecondary,
                 ),
               ),
             ),
-            SizedBox(height: 10.h),
+            const SizedBox(height: 8),
             Wrap(
-              spacing: 8.w,
-              runSpacing: 8.h,
+              spacing: 8,
+              runSpacing: 8,
               children: [
                 const Chip(label: Text('You · admin')),
                 for (final u in widget.members)
@@ -141,23 +137,22 @@ class _NewGroupScreenState extends State<NewGroupScreen> {
                   ),
               ],
             ),
-            SizedBox(height: 16.h),
+            const SizedBox(height: 16),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(
                   Icons.info_outline_rounded,
-                  size: 16.r,
+                  size: 18,
                   color: colors.textSecondary,
                 ),
-                SizedBox(width: 8.w),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     'As admin you can rename the group and add or remove '
                     'people. People you add later won\'t see earlier messages.',
-                    style: TextStyle(
-                      fontSize: 12.sp,
-                      height: 1.5,
+                    style: AppTextStyles.labelSmall.copyWith(
+                      height: 1.4,
                       color: colors.textSecondary,
                     ),
                   ),
@@ -167,34 +162,19 @@ class _NewGroupScreenState extends State<NewGroupScreen> {
           ],
         ),
         bottomNavigationBar: SafeArea(
-          minimum: EdgeInsets.fromLTRB(16.w, 8.h, 16.w, 12.h),
-          child: SizedBox(
-            height: 52.h,
-            child: FilledButton(
-              onPressed: _creating ? null : _create,
-              style: FilledButton.styleFrom(
-                backgroundColor: colors.brandTeal,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14.r),
-                ),
-              ),
-              child: _creating
-                  ? const SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.4,
-                        color: Colors.white,
-                      ),
-                    )
-                  : Text(
-                      'Create group',
-                      style: TextStyle(
-                        fontSize: 15.sp,
-                        fontWeight: FontWeight.w600,
-                      ),
+          minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: FilledButton(
+            onPressed: _creating ? null : _create,
+            child: _creating
+                ? SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: colors.textMuted,
                     ),
-            ),
+                  )
+                : const Text('Create group'),
           ),
         ),
       ),

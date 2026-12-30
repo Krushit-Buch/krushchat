@@ -22,6 +22,14 @@
           }
         },
         {
+          "client_id": "369090394196-rho82oi3p7ndccdbl56gh7k6k8lpd7sh.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.app.krushchat",
+            "certificate_hash": "19ca512f2a58ebb3657098f77a30459f622bcb9f"
+          }
+        },
+        {
           "client_id": "369090394196-ptv17fajegnro7th75iffm4p07uah2lv.apps.googleusercontent.com",
           "client_type": 3
         }
@@ -37,6 +45,13 @@
             {
               "client_id": "369090394196-ptv17fajegnro7th75iffm4p07uah2lv.apps.googleusercontent.com",
               "client_type": 3
+            },
+            {
+              "client_id": "369090394196-c1jiprqgqigo0eee7jpcqssju649es1o.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.app.krushchat"
+              }
             }
           ]
         }

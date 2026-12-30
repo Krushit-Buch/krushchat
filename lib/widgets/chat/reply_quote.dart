@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:krushchat/theme/app_colors.dart';
+import 'package:krushchat/theme/app_text_styles.dart';
 import 'package:krushchat/widgets/initials_avatar.dart';
 
 /// The quoted message shown at the top of a reply bubble.
@@ -8,7 +8,7 @@ class ReplyQuote extends StatelessWidget {
   final String name;
   final String text;
 
-  /// The bubble is mine (teal gradient) — light text on it.
+  /// The bubble is mine (filled ink) — light text on it.
   final bool onSent;
   final AppColors colors;
 
@@ -22,20 +22,26 @@ class ReplyQuote extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = onSent ? Colors.white : InitialsAvatar.colorFor(name);
-    final body = onSent ? Colors.white.withAlpha(215) : colors.textSecondary;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    // Received: the sender's hue, at a lightness that reads on the inset.
+    final accent = onSent
+        ? colors.onBubbleSent
+        : HSLColor.fromColor(
+            InitialsAvatar.colorFor(name),
+          ).withLightness(isDark ? 0.74 : 0.36).toColor();
+    final body = onSent
+        ? colors.onBubbleSent.withAlpha(210)
+        : colors.textSecondary;
     return Semantics(
       label: 'Reply to $name: $text',
       excludeSemantics: true,
       child: Container(
-        margin: EdgeInsets.only(bottom: 6.h),
-        padding: EdgeInsets.fromLTRB(8.w, 6.h, 8.w, 6.h),
+        margin: const EdgeInsets.only(bottom: 4),
+        padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
         decoration: BoxDecoration(
-          color: onSent
-              ? Colors.black.withAlpha(40)
-              : colors.textSecondary.withAlpha(22),
-          borderRadius: BorderRadius.circular(8.r),
-          border: Border(left: BorderSide(color: accent, width: 3)),
+          color: onSent ? colors.onBubbleSent.withAlpha(36) : colors.surface,
+          borderRadius: BorderRadius.circular(8),
+          border: Border(left: BorderSide(color: accent, width: 2)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -45,18 +51,21 @@ class ReplyQuote extends StatelessWidget {
               name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(
+              style: AppTextStyles.labelMedium.copyWith(
+                fontSize: 12,
                 color: accent,
-                fontSize: 12.sp,
-                fontWeight: FontWeight.w700,
               ),
             ),
-            SizedBox(height: 2.h),
+            const SizedBox(height: 2),
             Text(
               text,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: body, fontSize: 12.sp, height: 1.3),
+              style: AppTextStyles.labelSmall.copyWith(
+                fontSize: 13,
+                height: 1.35,
+                color: body,
+              ),
             ),
           ],
         ),
@@ -90,20 +99,20 @@ class ComposerBanner extends StatelessWidget {
       liveRegion: true,
       container: true,
       child: Container(
-        margin: EdgeInsets.only(bottom: 8.h),
-        padding: EdgeInsets.only(left: 12.w),
+        margin: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+        padding: const EdgeInsets.only(left: 12),
         decoration: BoxDecoration(
-          color: colors.background,
-          borderRadius: BorderRadius.circular(12.r),
-          border: Border(left: BorderSide(color: colors.brandTeal, width: 3)),
+          color: colors.surfaceRaised,
+          borderRadius: BorderRadius.circular(10),
+          border: Border(left: BorderSide(color: colors.primary, width: 2)),
         ),
         child: Row(
           children: [
-            Icon(icon, size: 18.r, color: colors.brandTeal),
-            SizedBox(width: 10.w),
+            Icon(icon, size: 18, color: colors.textSecondary),
+            const SizedBox(width: 12),
             Expanded(
               child: Padding(
-                padding: EdgeInsets.symmetric(vertical: 8.h),
+                padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
@@ -112,20 +121,18 @@ class ComposerBanner extends StatelessWidget {
                       title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: colors.brandTeal,
-                        fontSize: 12.sp,
-                        fontWeight: FontWeight.w700,
+                      style: AppTextStyles.labelMedium.copyWith(
+                        color: colors.textPrimary,
                       ),
                     ),
-                    SizedBox(height: 2.h),
+                    const SizedBox(height: 2),
                     Text(
                       text,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
+                      style: AppTextStyles.labelSmall.copyWith(
+                        fontSize: 13,
                         color: colors.textSecondary,
-                        fontSize: 12.sp,
                       ),
                     ),
                   ],

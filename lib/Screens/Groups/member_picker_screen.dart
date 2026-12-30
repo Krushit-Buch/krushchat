@@ -1,12 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:krushchat/Services/chat_service.dart';
 import 'package:krushchat/Services/group_service.dart';
 import 'package:krushchat/Services/message_crypto.dart';
 import 'package:krushchat/models/user_model.dart';
 import 'package:krushchat/theme/app_colors.dart';
+import 'package:krushchat/theme/app_text_styles.dart';
 import 'package:krushchat/utils/log.dart';
 import 'package:krushchat/widgets/initials_avatar.dart';
 import 'package:krushchat/widgets/krush_loader.dart';
@@ -115,7 +115,6 @@ class _MemberPickerScreenState extends State<MemberPickerScreen> {
     return PopScope(
       canPop: !_busy,
       child: Scaffold(
-        backgroundColor: colors.background,
         appBar: AppBar(
           title: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -125,10 +124,8 @@ class _MemberPickerScreenState extends State<MemberPickerScreen> {
                 _selected.isEmpty
                     ? 'Choose people'
                     : '${_selected.length} of ${widget.maxSelected} selected',
-                style: TextStyle(
-                  fontSize: 12.sp,
-                  fontWeight: FontWeight.w400,
-                  color: Colors.white.withAlpha(220),
+                style: AppTextStyles.labelSmall.copyWith(
+                  color: colors.textSecondary,
                 ),
               ),
             ],
@@ -138,20 +135,15 @@ class _MemberPickerScreenState extends State<MemberPickerScreen> {
           children: [
             if (_selected.isNotEmpty) _buildSelectedChips(colors),
             Padding(
-              padding: EdgeInsets.fromLTRB(16.w, 12.h, 16.w, 4.h),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
               child: TextField(
                 controller: _search,
                 onChanged: _onQuery,
                 textInputAction: TextInputAction.search,
-                decoration: InputDecoration(
+                decoration: const InputDecoration(
                   labelText: 'Search people',
                   hintText: 'Name, or full email address',
-                  prefixIcon: const Icon(Icons.search_rounded),
-                  filled: true,
-                  fillColor: colors.surface,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14.r),
-                  ),
+                  prefixIcon: Icon(Icons.search, size: 24),
                 ),
               ),
             ),
@@ -169,36 +161,23 @@ class _MemberPickerScreenState extends State<MemberPickerScreen> {
           ],
         ),
         bottomNavigationBar: SafeArea(
-          minimum: EdgeInsets.fromLTRB(16.w, 8.h, 16.w, 12.h),
-          child: SizedBox(
-            height: 52.h,
-            child: FilledButton(
-              onPressed: _selected.isEmpty || _busy ? null : _done,
-              style: FilledButton.styleFrom(
-                backgroundColor: colors.brandTeal,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14.r),
-                ),
-              ),
-              child: _busy
-                  ? const SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.4,
-                        color: Colors.white,
-                      ),
-                    )
-                  : Text(
-                      _selected.isEmpty
-                          ? widget.actionLabel
-                          : '${widget.actionLabel} (${_selected.length})',
-                      style: TextStyle(
-                        fontSize: 15.sp,
-                        fontWeight: FontWeight.w600,
-                      ),
+          minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: FilledButton(
+            onPressed: _selected.isEmpty || _busy ? null : _done,
+            child: _busy
+                ? SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: colors.textMuted,
                     ),
-            ),
+                  )
+                : Text(
+                    _selected.isEmpty
+                        ? widget.actionLabel
+                        : '${widget.actionLabel} (${_selected.length})',
+                  ),
           ),
         ),
       ),
@@ -207,14 +186,14 @@ class _MemberPickerScreenState extends State<MemberPickerScreen> {
 
   Widget _buildSelectedChips(AppColors colors) {
     return SizedBox(
-      height: 56.h,
+      height: 56,
       child: ListView(
         scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.fromLTRB(12.w, 10.h, 12.w, 0),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
         children: [
           for (final u in _selected.values)
             Padding(
-              padding: EdgeInsets.only(right: 8.w),
+              padding: const EdgeInsets.only(right: 8),
               child: InputChip(
                 avatar: InitialsAvatar(
                   photoUrl: u.photoUrl,
@@ -244,7 +223,7 @@ class _MemberPickerScreenState extends State<MemberPickerScreen> {
           logDebug('Picker search error (${snap.error.runtimeType})');
           return _message(
             colors,
-            Icons.cloud_off_rounded,
+            Icons.cloud_off_outlined,
             'Couldn\'t search. Check your connection and try again.',
           );
         }
@@ -266,22 +245,19 @@ class _MemberPickerScreenState extends State<MemberPickerScreen> {
     required String emptyText,
   }) {
     if (users.isEmpty) {
-      return _message(colors, Icons.person_search_rounded, emptyText);
+      return _message(colors, Icons.person_search_outlined, emptyText);
     }
     return ListView(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: EdgeInsets.only(bottom: 12.h),
+      padding: const EdgeInsets.only(bottom: 12),
       children: [
         Padding(
-          padding: EdgeInsets.fromLTRB(20.w, 12.h, 20.w, 4.h),
+          padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
           child: Semantics(
             header: true,
             child: Text(
-              label.toUpperCase(),
-              style: TextStyle(
-                fontSize: 12.sp,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 1.2,
+              label,
+              style: AppTextStyles.sectionLabel.copyWith(
                 color: colors.textSecondary,
               ),
             ),
@@ -304,45 +280,34 @@ class _MemberPickerScreenState extends State<MemberPickerScreen> {
     return CheckboxListTile(
       value: inGroup || _selected.containsKey(u.uid),
       onChanged: enabled ? (_) => _toggle(u) : null,
-      activeColor: colors.brandTeal,
-      contentPadding: EdgeInsets.symmetric(horizontal: 16.w),
       secondary: InitialsAvatar(
         photoUrl: u.photoUrl,
         name: u.username,
-        radius: 20.r,
+        radius: 20,
       ),
       title: Text(
         u.username,
-        style: TextStyle(
-          fontSize: 15.sp,
-          fontWeight: FontWeight.w500,
+        style: AppTextStyles.bodyLarge.copyWith(
           color: enabled || inGroup ? colors.textPrimary : colors.textSecondary,
         ),
       ),
-      subtitle: subtitle == null
-          ? null
-          : Text(
-              subtitle,
-              style: TextStyle(fontSize: 12.sp, color: colors.textSecondary),
-            ),
+      subtitle: subtitle == null ? null : Text(subtitle),
     );
   }
 
   Widget _message(AppColors colors, IconData icon, String text) {
     return Center(
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 40.w),
+        padding: const EdgeInsets.symmetric(horizontal: 32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 40.r, color: colors.brandTeal),
-            SizedBox(height: 12.h),
+            Icon(icon, size: 48, color: colors.textMuted),
+            const SizedBox(height: 12),
             Text(
               text,
               textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 13.sp,
-                height: 1.5,
+              style: AppTextStyles.bodyMedium.copyWith(
                 color: colors.textSecondary,
               ),
             ),

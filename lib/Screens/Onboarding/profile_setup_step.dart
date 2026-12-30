@@ -1,13 +1,13 @@
 import 'dart:io';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:krushchat/controllers/auth_controller.dart';
 import 'package:krushchat/Services/user_service.dart';
 import 'package:krushchat/utils/log.dart';
 import 'package:krushchat/theme/app_colors.dart';
 import 'package:krushchat/widgets/avatar_picker.dart';
 import 'package:krushchat/widgets/krush_loader.dart';
+import 'package:krushchat/theme/app_text_styles.dart';
 import 'package:krushchat/theme/app_theme.dart';
 
 class ProfileSetupStep extends StatefulWidget {
@@ -37,16 +37,17 @@ class _ProfileSetupStepState extends State<ProfileSetupStep>
         ? displayName!
         : email.split('@').first;
 
+    // One short entrance; reduced motion is handled in build.
     _enterCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 700),
+      duration: AppTheme.durationSlow,
     )..forward();
 
     _slideAnim = Tween(
-      begin: 40.0,
+      begin: 8.0,
       end: 0.0,
-    ).animate(CurvedAnimation(parent: _enterCtrl, curve: Curves.easeOutCubic));
-    _fadeAnim = CurvedAnimation(parent: _enterCtrl, curve: Curves.easeIn);
+    ).animate(CurvedAnimation(parent: _enterCtrl, curve: AppTheme.curve));
+    _fadeAnim = CurvedAnimation(parent: _enterCtrl, curve: AppTheme.curve);
   }
 
   @override
@@ -59,10 +60,135 @@ class _ProfileSetupStepState extends State<ProfileSetupStep>
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<AppColors>()!;
-    final textTheme = Theme.of(context).textTheme;
     final user = FirebaseAuth.instance.currentUser;
     final photoUrl = user?.photoURL;
+    final hasPhoto = _pickedImage != null || photoUrl != null;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
 
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 24),
+      child: Form(
+        key: _formKey,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 16),
+
+            // ── Headline ───────────────────────────────────────────────────
+            Semantics(
+              header: true,
+              child: Text(
+                'Set up your profile',
+                style: AppTextStyles.displayLarge.copyWith(
+                  color: colors.textPrimary,
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Add a photo and tell people what to call you',
+              style: AppTextStyles.bodyLarge.copyWith(
+                color: colors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 32),
+
+            // ── Avatar ─────────────────────────────────────────────────────
+            Center(
+              child: Semantics(
+                button: true,
+                label: hasPhoto ? 'Change photo' : 'Add photo',
+                excludeSemantics: true,
+                child: InkResponse(
+                  onTap: _pickImage,
+                  radius: 56,
+                  child: Stack(
+                    alignment: Alignment.bottomRight,
+                    children: [
+                      Container(
+                        width: 96,
+                        height: 96,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: colors.surfaceRaised,
+                        ),
+                        child: ClipOval(
+                          child: _pickedImage != null
+                              ? Image.file(_pickedImage!, fit: BoxFit.cover)
+                              : photoUrl != null
+                              ? Image.network(photoUrl, fit: BoxFit.cover)
+                              : Icon(
+                                  Icons.person_outline_rounded,
+                                  size: 44,
+                                  color: colors.textMuted,
+                                ),
+                        ),
+                      ),
+                      // Camera badge
+                      Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: colors.surface,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: colors.border),
+                        ),
+                        child: Icon(
+                          Icons.photo_camera_outlined,
+                          color: colors.textSecondary,
+                          size: 18,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Center(
+              child: TextButton(
+                onPressed: _pickImage,
+                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                child: Text(hasPhoto ? 'Change photo' : 'Add photo'),
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // ── Display name ───────────────────────────────────────────────
+            TextFormField(
+              controller: _nameController,
+              style: AppTextStyles.bodyLarge.copyWith(
+                color: colors.textPrimary,
+              ),
+              textCapitalization: TextCapitalization.words,
+              autofillHints: const [AutofillHints.name],
+              decoration: const InputDecoration(
+                labelText: 'Display name',
+                helperText: 'Shown to people you chat with',
+              ),
+              maxLength: 50,
+              validator: (v) {
+                final name = v?.trim() ?? '';
+                if (name.isEmpty) return 'Enter a display name';
+                if (name.length > 50) return 'Use 50 characters or fewer';
+                return null;
+              },
+            ),
+            const SizedBox(height: 32),
+
+            // ── Finish ─────────────────────────────────────────────────────
+            FilledButton(
+              onPressed: _isSaving ? null : _saveAndFinish,
+              child: _isSaving
+                  ? KrushSpinner(size: 20, color: colors.textMuted)
+                  : const Text('Finish setup'),
+            ),
+            const SizedBox(height: 24),
+          ],
+        ),
+      ),
+    );
+
+    if (reduceMotion) return content;
     return AnimatedBuilder(
       animation: _enterCtrl,
       builder: (context, child) => FadeTransition(
@@ -72,215 +198,7 @@ class _ProfileSetupStepState extends State<ProfileSetupStep>
           child: child,
         ),
       ),
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 28.w),
-        child: Form(
-          key: _formKey,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              SizedBox(height: 16.h),
-
-              // ── Headline ─────────────────────────────────────────────────
-              Text(
-                'Set Up Your Profile',
-                style: textTheme.headlineMedium?.copyWith(
-                  color: colors.textPrimary,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 24.sp,
-                ),
-                textAlign: TextAlign.center,
-              ),
-              SizedBox(height: 8.h),
-              Text(
-                'Add a photo and tell people what to call you',
-                style: textTheme.bodyMedium?.copyWith(
-                  color: colors.textSecondary,
-                ),
-                textAlign: TextAlign.center,
-              ),
-              SizedBox(height: 36.h),
-
-              // ── Avatar picker ─────────────────────────────────────────────
-              GestureDetector(
-                onTap: _pickImage,
-                child: Stack(
-                  alignment: Alignment.bottomRight,
-                  children: [
-                    // Avatar circle
-                    Container(
-                      width: 110.r,
-                      height: 110.r,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: LinearGradient(
-                          colors: [
-                            colors.brandTeal.withAlpha(40),
-                            colors.primary.withAlpha(40),
-                          ],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                        border: Border.all(
-                          color: colors.brandTeal.withAlpha(80),
-                          width: 2.5,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: colors.brandTeal.withAlpha(50),
-                            blurRadius: 20,
-                            offset: const Offset(0, 6),
-                          ),
-                        ],
-                      ),
-                      child: ClipOval(
-                        child: _pickedImage != null
-                            ? Image.file(_pickedImage!, fit: BoxFit.cover)
-                            : photoUrl != null
-                            ? Image.network(photoUrl, fit: BoxFit.cover)
-                            : Icon(
-                                Icons.person_rounded,
-                                size: 54.r,
-                                color: colors.brandTeal.withAlpha(180),
-                              ),
-                      ),
-                    ),
-                    // Camera badge
-                    Container(
-                      width: 34.r,
-                      height: 34.r,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [colors.brandTeal, colors.secondary],
-                        ),
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: Theme.of(context).scaffoldBackgroundColor,
-                          width: 2.5,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: colors.brandTeal.withAlpha(80),
-                            blurRadius: 8,
-                          ),
-                        ],
-                      ),
-                      child: Icon(
-                        Icons.camera_alt_rounded,
-                        color: Colors.white,
-                        size: 16.r,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              SizedBox(height: 8.h),
-              Text(
-                'Tap to change photo',
-                style: TextStyle(fontSize: 12.sp, color: colors.textSecondary),
-              ),
-
-              SizedBox(height: 32.h),
-
-              // ── Display name field ────────────────────────────────────────
-              TextFormField(
-                controller: _nameController,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 16.sp,
-                  fontWeight: FontWeight.w600,
-                  color: colors.textPrimary,
-                ),
-                decoration: InputDecoration(
-                  labelText: 'Display Name',
-                  hintText: 'What should people call you?',
-                  prefixIcon: Icon(
-                    Icons.badge_outlined,
-                    color: colors.textSecondary,
-                    size: 20,
-                  ),
-                ),
-                maxLength: 50,
-                validator: (v) {
-                  final name = v?.trim() ?? '';
-                  if (name.isEmpty) return 'Please enter a display name';
-                  if (name.length > 50) return 'Use 50 characters or fewer';
-                  return null;
-                },
-              ),
-
-              SizedBox(height: 40.h),
-
-              // ── Get Started button ────────────────────────────────────────
-              SizedBox(
-                width: double.infinity,
-                height: 56.h,
-                child: ElevatedButton(
-                  onPressed: _isSaving ? null : _saveAndFinish,
-                  style:
-                      ElevatedButton.styleFrom(
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(
-                            AppTheme.radiusLg,
-                          ),
-                        ),
-                        padding: EdgeInsets.zero,
-                      ).copyWith(
-                        backgroundColor: WidgetStateProperty.all(
-                          Colors.transparent,
-                        ),
-                        shadowColor: WidgetStateProperty.all(
-                          Colors.transparent,
-                        ),
-                      ),
-                  child: Ink(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [colors.brandTeal, colors.primary],
-                        begin: Alignment.centerLeft,
-                        end: Alignment.centerRight,
-                      ),
-                      borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                      boxShadow: [
-                        BoxShadow(
-                          color: colors.brandTeal.withAlpha(80),
-                          blurRadius: 16,
-                          offset: const Offset(0, 6),
-                        ),
-                      ],
-                    ),
-                    child: Center(
-                      child: _isSaving
-                          ? const KrushSpinner(size: 24, color: Colors.white)
-                          : Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  "Let's Go!",
-                                  style: TextStyle(
-                                    fontSize: 16.sp,
-                                    fontWeight: FontWeight.w700,
-                                    color: Colors.white,
-                                    letterSpacing: 0.3,
-                                  ),
-                                ),
-                                SizedBox(width: 8.w),
-                                const Icon(
-                                  Icons.arrow_forward_rounded,
-                                  color: Colors.white,
-                                  size: 20,
-                                ),
-                              ],
-                            ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+      child: content,
     );
   }
 

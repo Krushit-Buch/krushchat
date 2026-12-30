@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:intl/intl.dart';
 import 'package:krushchat/Screens/Expenses/expense_form_screen.dart';
 import 'package:krushchat/Screens/Expenses/expense_widgets.dart';
 import 'package:krushchat/Services/ledger.dart';
 import 'package:krushchat/Services/ledger_service.dart';
 import 'package:krushchat/theme/app_colors.dart';
+import 'package:krushchat/theme/app_text_styles.dart';
 import 'package:krushchat/utils/log.dart';
 import 'package:krushchat/widgets/krush_loader.dart';
 
@@ -136,8 +136,9 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen> {
             child: const Text('Cancel'),
           ),
           TextButton(
+            style: TextButton.styleFrom(foregroundColor: colors.error),
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text('Delete', style: TextStyle(color: colors.error)),
+            child: const Text('Delete'),
           ),
         ],
       ),
@@ -186,13 +187,13 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen> {
             if (canEditHere)
               IconButton(
                 tooltip: isPayment ? 'Edit payment' : 'Edit expense',
-                icon: const Icon(Icons.edit_rounded),
+                icon: const Icon(Icons.edit_outlined),
                 onPressed: _busy ? null : (isPayment ? _editPayment : _edit),
               ),
           ],
         ),
         body: ListView(
-          padding: EdgeInsets.fromLTRB(20.w, 24.h, 20.w, 32.h),
+          padding: const EdgeInsets.fromLTRB(16, 24, 16, 32),
           children: [
             if (e == null)
               _unreadable(colors, item)
@@ -201,37 +202,36 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen> {
                 children: [
                   EntryIconTile(
                     icon: isPayment
-                        ? Icons.swap_horiz_rounded
-                        : Icons.receipt_long_rounded,
-                    color: colors.brandTeal,
+                        ? Icons.swap_horiz_outlined
+                        : Icons.receipt_long_outlined,
                     size: 48,
                   ),
-                  SizedBox(width: 14.w),
+                  const SizedBox(width: 16),
                   Expanded(
                     child: Text(
                       isPayment
                           ? '${_name(e.from)} paid ${_object(e.to)}'
                           : e.description,
-                      style: TextStyle(
-                        fontSize: 18.sp,
-                        fontWeight: FontWeight.w700,
+                      style: AppTextStyles.titleLarge.copyWith(
                         color: colors.textPrimary,
                       ),
                     ),
                   ),
                 ],
               ),
-              SizedBox(height: 16.h),
-              Text(
-                formatMoney(e.amount, widget.currency),
-                style: TextStyle(
-                  fontSize: 32.sp,
-                  fontWeight: FontWeight.w800,
-                  color: colors.textPrimary,
-                  fontFeatures: tabularFigures,
+              const SizedBox(height: 24),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  formatMoney(e.amount, widget.currency),
+                  maxLines: 1,
+                  style: AppTextStyles.figureLarge.copyWith(
+                    color: colors.textPrimary,
+                  ),
                 ),
               ),
-              SizedBox(height: 8.h),
+              const SizedBox(height: 8),
               _meta(
                 colors,
                 isPayment
@@ -248,27 +248,28 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen> {
                   'Edited by ${_object(item.editedBy!)}${_when(item.editedAt)}',
                 ),
               if (!isPayment) ...[
-                SizedBox(height: 24.h),
-                Text(
-                  switch (e.mode) {
-                    SplitMode.equal => 'Split equally',
-                    SplitMode.exact => 'Split by exact amounts',
-                    SplitMode.percent => 'Split by percentage',
-                  },
-                  style: TextStyle(
-                    fontSize: 14.sp,
-                    fontWeight: FontWeight.w700,
-                    color: colors.textPrimary,
+                const SizedBox(height: 24),
+                Semantics(
+                  header: true,
+                  child: Text(
+                    switch (e.mode) {
+                      SplitMode.equal => 'Split equally',
+                      SplitMode.exact => 'Split by exact amounts',
+                      SplitMode.percent => 'Split by percentage',
+                    },
+                    style: AppTextStyles.sectionLabel.copyWith(
+                      color: colors.textSecondary,
+                    ),
                   ),
                 ),
-                SizedBox(height: 4.h),
+                const SizedBox(height: 8),
                 for (final s in _sortedShares(e))
                   Semantics(
                     label:
                         '${_name(s.key)}${_pct(e, s.key)}, ${formatMoney(s.value, widget.currency)}',
                     excludeSemantics: true,
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(vertical: 10.h),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
                       child: Row(
                         children: [
                           Expanded(
@@ -279,25 +280,24 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen> {
                                   if (e.mode == SplitMode.percent)
                                     TextSpan(
                                       text: _pct(e, s.key),
-                                      style: TextStyle(
+                                      style: AppTextStyles.figure.copyWith(
+                                        fontWeight: FontWeight.w400,
                                         color: colors.textSecondary,
-                                        fontFeatures: tabularFigures,
                                       ),
                                     ),
                                 ],
                               ),
-                              style: TextStyle(
-                                fontSize: 15.sp,
+                              style: AppTextStyles.bodyLarge.copyWith(
                                 color: colors.textPrimary,
                               ),
                             ),
                           ),
+                          const SizedBox(width: 12),
                           Text(
                             formatMoney(s.value, widget.currency),
-                            style: TextStyle(
-                              fontSize: 15.sp,
+                            style: AppTextStyles.amount.copyWith(
+                              fontSize: 16,
                               color: colors.textPrimary,
-                              fontFeatures: tabularFigures,
                             ),
                           ),
                         ],
@@ -307,9 +307,9 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen> {
               ],
             ],
             if (canDeleteHere) ...[
-              SizedBox(height: 32.h),
+              const SizedBox(height: 32),
               const Divider(),
-              SizedBox(height: 8.h),
+              const SizedBox(height: 8),
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton.icon(
@@ -320,9 +320,12 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen> {
                   onPressed: _busy ? null : _delete,
                   icon: _busy
                       ? SizedBox(
-                          width: 20.r,
-                          height: 20.r,
-                          child: KrushSpinner(size: 14.r, color: colors.error),
+                          width: 20,
+                          height: 20,
+                          child: KrushSpinner(
+                            size: 14,
+                            color: colors.textMuted,
+                          ),
                         )
                       : const Icon(Icons.delete_outline_rounded),
                   label: Text(isPayment ? 'Delete payment' : 'Delete expense'),
@@ -351,10 +354,10 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen> {
   }
 
   Widget _meta(AppColors colors, String text) => Padding(
-    padding: EdgeInsets.only(top: 4.h),
+    padding: const EdgeInsets.only(top: 4),
     child: Text(
       text,
-      style: TextStyle(fontSize: 14.sp, color: colors.textSecondary),
+      style: AppTextStyles.bodyMedium.copyWith(color: colors.textSecondary),
     ),
   );
 
@@ -367,16 +370,14 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen> {
           children: [
             EntryIconTile(
               icon: deleted
-                  ? Icons.delete_outline_rounded
+                  ? Icons.delete_outline
                   : item.locked
-                  ? Icons.lock_outline_rounded
-                  : Icons.warning_amber_rounded,
-              color: deleted || item.locked
-                  ? colors.textSecondary
-                  : colors.error,
+                  ? Icons.lock_outline
+                  : Icons.warning_amber_outlined,
+              color: deleted || item.locked ? null : colors.error,
               size: 48,
             ),
-            SizedBox(width: 14.w),
+            const SizedBox(width: 16),
             Expanded(
               child: Text(
                 deleted
@@ -384,17 +385,14 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen> {
                     : item.locked
                     ? 'Locked entry'
                     : 'Couldn\'t verify this entry',
-                style: TextStyle(
-                  fontSize: 18.sp,
-                  fontWeight: FontWeight.w700,
-                  fontStyle: deleted ? FontStyle.italic : FontStyle.normal,
-                  color: colors.textPrimary,
+                style: AppTextStyles.titleLarge.copyWith(
+                  color: deleted ? colors.textSecondary : colors.textPrimary,
                 ),
               ),
             ),
           ],
         ),
-        SizedBox(height: 12.h),
+        const SizedBox(height: 16),
         Text(
           deleted
               ? 'It no longer counts towards anyone\'s balance.'
@@ -403,7 +401,7 @@ class _ExpenseDetailScreenState extends State<ExpenseDetailScreen> {
                     'unlocks after another member opens Expenses.'
               : 'This phone can\'t read or check this entry, so it isn\'t '
                     'counted in the balances shown here.',
-          style: TextStyle(fontSize: 14.sp, color: colors.textSecondary),
+          style: AppTextStyles.bodyMedium.copyWith(color: colors.textSecondary),
         ),
         _meta(colors, 'Added by ${_object(item.by)}${_when(item.createdAt)}'),
       ],

@@ -1,13 +1,16 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:krushchat/Services/authentication.dart';
 import 'package:krushchat/theme/app_colors.dart';
+import 'package:krushchat/theme/app_text_styles.dart';
 import 'package:krushchat/theme/app_theme.dart';
 
 /// Opens the reset-password sheet, prefilled with [email].
-Future<void> showForgotPasswordSheet(BuildContext context, {String email = ''}) {
+Future<void> showForgotPasswordSheet(
+  BuildContext context, {
+  String email = '',
+}) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -32,8 +35,9 @@ class _ForgotPasswordSheetState extends State<ForgotPasswordSheet> {
   static final _emailPattern = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
 
   final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _email =
-      TextEditingController(text: widget.initialEmail);
+  late final TextEditingController _email = TextEditingController(
+    text: widget.initialEmail,
+  );
 
   bool _sending = false;
   String? _error; // server error, shown under the field
@@ -90,14 +94,16 @@ class _ForgotPasswordSheetState extends State<ForgotPasswordSheet> {
   Widget build(BuildContext context) {
     return Padding(
       padding: EdgeInsets.fromLTRB(
-        AppTheme.spacingLg.w,
+        AppTheme.spacingLg,
         0,
-        AppTheme.spacingLg.w,
+        AppTheme.spacingLg,
         MediaQuery.viewInsetsOf(context).bottom + AppTheme.spacingLg,
       ),
       child: SingleChildScrollView(
         child: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 250),
+          duration: AppTheme.durationMedium,
+          switchInCurve: AppTheme.curve,
+          switchOutCurve: AppTheme.curve,
           child: _sentTo == null ? _buildForm(context) : _buildSent(context),
         ),
       ),
@@ -106,7 +112,6 @@ class _ForgotPasswordSheetState extends State<ForgotPasswordSheet> {
 
   Widget _buildForm(BuildContext context) {
     final colors = Theme.of(context).extension<AppColors>()!;
-    final text = Theme.of(context).textTheme;
 
     return Form(
       key: _formKey,
@@ -119,22 +124,20 @@ class _ForgotPasswordSheetState extends State<ForgotPasswordSheet> {
             header: true,
             child: Text(
               'Reset your password',
-              style: text.titleLarge?.copyWith(
-                fontWeight: FontWeight.w700,
+              style: AppTextStyles.headlineMedium.copyWith(
                 color: colors.textPrimary,
               ),
             ),
           ),
-          SizedBox(height: AppTheme.spacingSm.h),
+          const SizedBox(height: AppTheme.spacingSm),
           Text(
             'Enter your account\'s email. We\'ll send you a link to choose '
             'a new password.',
-            style: text.bodyLarge?.copyWith(
+            style: AppTextStyles.bodyMedium.copyWith(
               color: colors.textSecondary,
-              height: 1.5,
             ),
           ),
-          SizedBox(height: AppTheme.spacingLg.h),
+          const SizedBox(height: AppTheme.spacingLg),
           TextFormField(
             controller: _email,
             enabled: !_sending,
@@ -149,56 +152,44 @@ class _ForgotPasswordSheetState extends State<ForgotPasswordSheet> {
             onChanged: (_) {
               if (_error != null) setState(() => _error = null);
             },
-            style: TextStyle(color: colors.textPrimary),
+            style: AppTextStyles.bodyLarge.copyWith(color: colors.textPrimary),
             decoration: InputDecoration(
               labelText: 'Email address',
-              prefixIcon: Icon(
-                Icons.email_outlined,
-                size: 20,
-                color: colors.textSecondary,
-              ),
-              helperText: 'Signed up with Google? Use Continue with Google '
+              helperText:
+                  'Signed up with Google? Use Continue with Google '
                   'instead.',
               helperMaxLines: 2,
               errorText: _error,
               errorMaxLines: 3,
             ),
           ),
-          SizedBox(height: AppTheme.spacingLg.h),
+          const SizedBox(height: AppTheme.spacingLg),
           FilledButton(
             onPressed: _sending ? null : _submit,
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(52),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-              ),
-            ),
             child: _sending
                 ? Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       SizedBox(
-                        width: 18,
-                        height: 18,
+                        width: 16,
+                        height: 16,
                         child: CircularProgressIndicator(
-                          strokeWidth: 2.2,
-                          color: Theme.of(context).colorScheme.onPrimary,
+                          strokeWidth: 2,
+                          // Disabled foreground: shows on the disabled fill.
+                          color: colors.textMuted,
                         ),
                       ),
-                      SizedBox(width: AppTheme.spacingSm.w),
+                      const SizedBox(width: AppTheme.spacingSm),
                       const Text('Sending…'),
                     ],
                   )
-                : const Text(
-                    'Send reset link',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
+                : const Text('Send reset link'),
           ),
-          SizedBox(height: AppTheme.spacingSm.h),
+          const SizedBox(height: AppTheme.spacingSm),
           TextButton(
             onPressed: _sending ? null : () => Navigator.of(context).pop(),
             style: TextButton.styleFrom(
-              minimumSize: const Size.fromHeight(48),
+              minimumSize: const Size.fromHeight(AppTheme.controlHeight),
               foregroundColor: colors.textSecondary,
             ),
             child: const Text('Cancel'),
@@ -210,7 +201,6 @@ class _ForgotPasswordSheetState extends State<ForgotPasswordSheet> {
 
   Widget _buildSent(BuildContext context) {
     final colors = Theme.of(context).extension<AppColors>()!;
-    final text = Theme.of(context).textTheme;
 
     return Semantics(
       key: const ValueKey('sent'),
@@ -220,33 +210,24 @@ class _ForgotPasswordSheetState extends State<ForgotPasswordSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Align(
-            alignment: Alignment.centerLeft,
-            child: Container(
-              width: 56,
-              height: 56,
-              decoration: BoxDecoration(
-                color: colors.primary.withAlpha(24),
-                borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-              ),
-              child: Icon(
-                Icons.mark_email_read_outlined,
-                color: colors.primary,
-                size: 30,
-              ),
+            alignment: AlignmentDirectional.centerStart,
+            child: Icon(
+              Icons.mark_email_read_outlined,
+              size: 40,
+              color: colors.textPrimary,
             ),
           ),
-          SizedBox(height: AppTheme.spacingMd.h),
+          const SizedBox(height: AppTheme.spacingMd),
           Semantics(
             header: true,
             child: Text(
               'Check your email',
-              style: text.titleLarge?.copyWith(
-                fontWeight: FontWeight.w700,
+              style: AppTextStyles.headlineMedium.copyWith(
                 color: colors.textPrimary,
               ),
             ),
           ),
-          SizedBox(height: AppTheme.spacingSm.h),
+          const SizedBox(height: AppTheme.spacingSm),
           Text.rich(
             TextSpan(
               text: 'If an account exists for ',
@@ -254,41 +235,32 @@ class _ForgotPasswordSheetState extends State<ForgotPasswordSheet> {
                 TextSpan(
                   text: _sentTo,
                   style: TextStyle(
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w500,
                     color: colors.textPrimary,
                   ),
                 ),
                 const TextSpan(
-                  text: ', we\'ve sent a link to reset its password. '
+                  text:
+                      ', we\'ve sent a link to reset its password. '
                       'Check your spam folder if it doesn\'t arrive in a few '
                       'minutes.',
                 ),
               ],
             ),
-            style: text.bodyLarge?.copyWith(
+            style: AppTextStyles.bodyMedium.copyWith(
               color: colors.textSecondary,
-              height: 1.5,
             ),
           ),
-          SizedBox(height: AppTheme.spacingLg.h),
+          const SizedBox(height: AppTheme.spacingLg),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(),
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(52),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-              ),
-            ),
-            child: const Text(
-              'Back to sign in',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
+            child: const Text('Back to sign in'),
           ),
-          SizedBox(height: AppTheme.spacingSm.h),
+          const SizedBox(height: AppTheme.spacingSm),
           TextButton(
             onPressed: () => setState(() => _sentTo = null),
             style: TextButton.styleFrom(
-              minimumSize: const Size.fromHeight(48),
+              minimumSize: const Size.fromHeight(AppTheme.controlHeight),
             ),
             child: const Text('Use a different email'),
           ),

@@ -1,6 +1,5 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:krushchat/Screens/Backup/backup_setup_screen.dart';
 import 'package:krushchat/Screens/Backup/backup_widgets.dart';
@@ -125,17 +124,13 @@ class _ChatBackupScreenState extends State<ChatBackupScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(title: const Text('Chat backup')),
       body: SafeArea(
         child: RefreshIndicator(
           onRefresh: _load,
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: EdgeInsets.symmetric(
-              horizontal: AppTheme.spacingLg.w,
-              vertical: AppTheme.spacingLg.h,
-            ),
+            padding: const EdgeInsets.all(AppTheme.spacingLg),
             children: _content(context),
           ),
         ),
@@ -146,20 +141,20 @@ class _ChatBackupScreenState extends State<ChatBackupScreen> {
   List<Widget> _content(BuildContext context) {
     final colors = Theme.of(context).extension<AppColors>()!;
     if (_loading && _status == null) {
-      return [
-        SizedBox(height: 120.h),
-        const Center(child: CircularProgressIndicator()),
+      return const [
+        SizedBox(height: 120),
+        Center(child: CircularProgressIndicator()),
       ];
     }
     if (_offline || _status == null) {
       return [
         BackupHeader(
-          icon: Icons.cloud_off_rounded,
+          icon: Icons.cloud_off_outlined,
           tone: colors.error,
           title: 'Couldn\'t load your backup status',
           body: 'Check your connection and try again.',
         ),
-        SizedBox(height: AppTheme.spacingLg.h),
+        const SizedBox(height: AppTheme.spacingLg),
         BackupPrimaryButton(label: 'Try again', onPressed: _load),
       ];
     }
@@ -168,50 +163,40 @@ class _ChatBackupScreenState extends State<ChatBackupScreen> {
       case KeyBackupState.off:
         return [
           const BackupHeader(
-            icon: Icons.shield_outlined,
             title: 'Chat backup is off',
             body:
                 'Your messages can only be read with keys stored on this '
                 'phone. If you lose it or reinstall KrushChat, your chats '
                 'can\'t be recovered.',
           ),
-          SizedBox(height: AppTheme.spacingLg.h),
-          BackupPrimaryButton(
-            label: 'Turn on chat backup',
-            onPressed: () => _open(const BackupSetupScreen()),
-          ),
-          SizedBox(height: AppTheme.spacingMd.h),
+          const SizedBox(height: AppTheme.spacingMd),
           const BackupNote(
             text:
                 'Only an encrypted copy of your keys is stored. KrushChat '
                 'can\'t read it or your messages.',
           ),
+          const SizedBox(height: AppTheme.spacingLg),
+          BackupPrimaryButton(
+            label: 'Turn on chat backup',
+            onPressed: () => _open(const BackupSetupScreen()),
+          ),
         ];
       case KeyBackupState.upToDate:
         return [
-          BackupHeader(
-            icon: Icons.verified_user_outlined,
-            title: 'Chat backup is on',
-            body: _detail(s),
-          ),
-          SizedBox(height: AppTheme.spacingLg.h),
+          BackupHeader(title: 'Chat backup is on', body: _detail(s)),
+          const SizedBox(height: AppTheme.spacingLg),
           OutlinedButton(
             onPressed: _working
                 ? null
                 : () => _open(const BackupSetupScreen(replacing: true)),
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size.fromHeight(48),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-              ),
-            ),
             child: Text(
               s.method == KeyBackupMethod.passphrase
                   ? 'Change passphrase or switch to a recovery key'
                   : 'Get a new recovery key or use a passphrase',
+              textAlign: TextAlign.center,
             ),
           ),
-          SizedBox(height: AppTheme.spacingSm.h),
+          const SizedBox(height: AppTheme.spacingSm),
           BackupTextButton(
             label: 'Turn off chat backup',
             destructive: true,
@@ -221,7 +206,7 @@ class _ChatBackupScreenState extends State<ChatBackupScreen> {
       case KeyBackupState.outdated:
         return [
           BackupHeader(
-            icon: Icons.sync_problem_rounded,
+            icon: Icons.sync_problem_outlined,
             tone: colors.error,
             title: 'Backup needs attention',
             body: s.canUpdate
@@ -231,7 +216,7 @@ class _ChatBackupScreenState extends State<ChatBackupScreen> {
                       'got its key. Restore it to unlock older messages here and '
                       'add this device\'s key to it.',
           ),
-          SizedBox(height: AppTheme.spacingLg.h),
+          const SizedBox(height: AppTheme.spacingLg),
           if (s.canUpdate)
             BackupPrimaryButton(
               label: 'Update backup',
@@ -246,7 +231,7 @@ class _ChatBackupScreenState extends State<ChatBackupScreen> {
                   ? null
                   : () => _open(const RestoreKeyScreen(fromSettings: true)),
             ),
-          SizedBox(height: AppTheme.spacingSm.h),
+          const SizedBox(height: AppTheme.spacingSm),
           BackupTextButton(
             label: 'Replace with a new backup',
             onPressed: _working
@@ -262,7 +247,7 @@ class _ChatBackupScreenState extends State<ChatBackupScreen> {
       case KeyBackupState.unsupported:
         return [
           BackupHeader(
-            icon: Icons.system_update_rounded,
+            icon: Icons.system_update_outlined,
             title: 'Update KrushChat',
             body:
                 'Your chat backup was made with a newer version of '

@@ -1,8 +1,8 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:krushchat/Screens/Expenses/expense_detail_screen.dart';
 import 'package:krushchat/Screens/Expenses/expense_form_screen.dart';
 import 'package:krushchat/Screens/Expenses/expense_widgets.dart';
@@ -10,6 +10,7 @@ import 'package:krushchat/Services/ledger.dart';
 import 'package:krushchat/Services/ledger_service.dart';
 import 'package:krushchat/models/user_model.dart';
 import 'package:krushchat/theme/app_colors.dart';
+import 'package:krushchat/theme/app_text_styles.dart';
 import 'package:krushchat/utils/log.dart';
 import 'package:krushchat/widgets/initials_avatar.dart';
 import 'package:krushchat/widgets/krush_loader.dart';
@@ -289,10 +290,8 @@ class _ExpensesScreenState extends State<ExpensesScreen>
             Text(
               widget.chatTitle,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12.sp,
-                fontWeight: FontWeight.w400,
-                color: Colors.white.withAlpha(215),
+              style: AppTextStyles.labelSmall.copyWith(
+                color: colors.textSecondary,
               ),
             ),
           ],
@@ -330,38 +329,32 @@ class _ExpensesScreenState extends State<ExpensesScreen>
         if (_snap.offline)
           _banner(
             colors,
-            Icons.cloud_off_rounded,
+            Icons.cloud_off_outlined,
             'You\'re offline. You can view expenses but not change them.',
           ),
         if (!_snap.hasKey || !_snap.balancesKnown)
           _banner(
             colors,
-            Icons.hourglass_top_rounded,
+            Icons.hourglass_top_outlined,
             'Waiting for another member to open Expenses so you can read '
             'the ledger on this phone.',
           ),
         if (_snap.failedCount > 0)
           _banner(
             colors,
-            Icons.warning_amber_rounded,
+            Icons.warning_amber_outlined,
             '${_snap.failedCount} '
             '${_snap.failedCount == 1 ? 'entry' : 'entries'} couldn\'t be '
             'verified and ${_snap.failedCount == 1 ? 'isn\'t' : 'aren\'t'} '
             'counted.',
           ),
         _summary(colors, balance),
-        Material(
-          color: colors.surface,
-          child: TabBar(
-            controller: _tabs,
-            labelColor: colors.brandTeal,
-            unselectedLabelColor: colors.textSecondary,
-            indicatorColor: colors.brandTeal,
-            tabs: const [
-              Tab(text: 'Activity'),
-              Tab(text: 'Balances'),
-            ],
-          ),
+        TabBar(
+          controller: _tabs,
+          tabs: const [
+            Tab(text: 'Activity'),
+            Tab(text: 'Balances'),
+          ],
         ),
         Expanded(
           child: TabBarView(
@@ -380,16 +373,25 @@ class _ExpensesScreenState extends State<ExpensesScreen>
       liveRegion: true,
       child: Container(
         width: double.infinity,
-        color: colors.primaryLight,
-        padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 10.h),
+        decoration: BoxDecoration(
+          color: colors.surfaceRaised,
+          border: Border(bottom: BorderSide(color: colors.border)),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(icon, size: 18.r, color: colors.textPrimary),
-            SizedBox(width: 10.w),
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: Icon(icon, size: 18, color: colors.textSecondary),
+            ),
+            const SizedBox(width: 12),
             Expanded(
               child: Text(
                 text,
-                style: TextStyle(fontSize: 13.sp, color: colors.textPrimary),
+                style: AppTextStyles.bodyMedium.copyWith(
+                  color: colors.textPrimary,
+                ),
               ),
             ),
           ],
@@ -398,66 +400,113 @@ class _ExpensesScreenState extends State<ExpensesScreen>
     );
   }
 
+  /// The balance as a receipt slip: the figure on top, a perforated edge,
+  /// then the status line with icon and words (colour is never alone).
   Widget _summary(AppColors colors, int balance) {
     final known = _snap.balancesKnown;
     final look = known
         ? BalanceLook.of(balance, _snap.currency, colors)
         : BalanceLook.unknown(colors);
+    final settled = known && balance == 0;
     return Semantics(
       label: 'Your balance. ${look.mine}.',
       excludeSemantics: true,
-      child: Container(
-        width: double.infinity,
-        margin: EdgeInsets.fromLTRB(16.w, 16.h, 16.w, 12.h),
-        padding: EdgeInsets.all(18.r),
-        decoration: BoxDecoration(
-          color: colors.surface,
-          borderRadius: BorderRadius.circular(16.r),
-          boxShadow: [
-            BoxShadow(
-              color: colors.textSecondary.withAlpha(25),
-              blurRadius: 10,
-              offset: const Offset(0, 3),
-            ),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Your balance',
-              style: TextStyle(fontSize: 13.sp, color: colors.textSecondary),
-            ),
-            SizedBox(height: 4.h),
-            Text(
-              known ? formatMoney(balance.abs(), _snap.currency) : '—',
-              style: TextStyle(
-                fontSize: 30.sp,
-                fontWeight: FontWeight.w800,
-                color: balance == 0 || !known ? colors.textPrimary : look.color,
-                fontFeatures: tabularFigures,
-              ),
-            ),
-            SizedBox(height: 6.h),
-            Row(
-              children: [
-                Icon(look.icon, size: 18.r, color: look.color),
-                SizedBox(width: 6.w),
-                Expanded(
-                  child: Text(
-                    look.mine,
-                    style: TextStyle(
-                      fontSize: 14.sp,
-                      fontWeight: FontWeight.w600,
-                      color: look.color == colors.textSecondary
-                          ? colors.textPrimary
-                          : look.color,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+        child: Container(
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: colors.surface,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: colors.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Your balance',
+                            style: AppTextStyles.bodyMedium.copyWith(
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              known
+                                  ? formatMoney(balance.abs(), _snap.currency)
+                                  : '—',
+                              maxLines: 1,
+                              style: AppTextStyles.figureLarge.copyWith(
+                                color: balance == 0 || !known
+                                    ? colors.textPrimary
+                                    : look.color,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
+                    if (settled) ...[
+                      const SizedBox(width: 12),
+                      _SettledStamp(colors: colors),
+                    ],
+                  ],
                 ),
-              ],
-            ),
-          ],
+              ),
+              _Perforation(colors: colors),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
+                      child: Icon(look.icon, size: 18, color: look.color),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        look.mine,
+                        style: AppTextStyles.figure.copyWith(
+                          fontSize: 14,
+                          height: 1.45,
+                          color: look.color == colors.textSecondary
+                              ? colors.textPrimary
+                              : look.color,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sectionLabel(AppColors colors, String text) {
+    return Semantics(
+      header: true,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
+        child: Text(
+          text,
+          style: AppTextStyles.sectionLabel.copyWith(
+            color: colors.textSecondary,
+          ),
         ),
       ),
     );
@@ -479,26 +528,11 @@ class _ExpensesScreenState extends State<ExpensesScreen>
       rows.add(i);
     }
     return ListView.builder(
-      padding: EdgeInsets.only(bottom: 96.h),
+      padding: EdgeInsets.only(bottom: _fabClearance),
       itemCount: rows.length,
       itemBuilder: (context, index) {
         final row = rows[index];
-        if (row is String) {
-          return Semantics(
-            header: true,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(16.w, 16.h, 16.w, 6.h),
-              child: Text(
-                row,
-                style: TextStyle(
-                  fontSize: 13.sp,
-                  fontWeight: FontWeight.w700,
-                  color: colors.textSecondary,
-                ),
-              ),
-            ),
-          );
-        }
+        if (row is String) return _sectionLabel(colors, row);
         return _activityRow(colors, row as LedgerItem);
       },
     );
@@ -507,37 +541,33 @@ class _ExpensesScreenState extends State<ExpensesScreen>
   Widget _activityRow(AppColors colors, LedgerItem item) {
     final e = item.entry;
     late final IconData icon;
-    late final Color iconColor;
+    Color? iconColor;
     late final String title;
     late final String subtitle;
     Widget? trailing;
     var italic = false;
 
     if (item.deleted) {
-      icon = Icons.delete_outline_rounded;
-      iconColor = colors.textSecondary;
+      icon = Icons.delete_outline;
       title = 'Deleted by ${_object(item.editedBy ?? item.by)}';
       subtitle = 'Not counted in balances';
       italic = true;
     } else if (item.locked) {
-      icon = Icons.lock_outline_rounded;
-      iconColor = colors.textSecondary;
+      icon = Icons.lock_outline;
       title = 'Locked entry';
       subtitle = 'Added by ${_object(item.by)} · waiting for key';
     } else if (e == null) {
-      icon = Icons.warning_amber_rounded;
+      icon = Icons.warning_amber_outlined;
       iconColor = colors.error;
       title = 'Couldn\'t verify this entry';
       subtitle = 'Added by ${_object(item.by)}';
     } else if (e.kind == EntryKind.settlement) {
-      icon = Icons.swap_horiz_rounded;
-      iconColor = colors.brandTeal;
+      icon = Icons.swap_horiz_outlined;
       title = '${_name(e.from)} paid ${_object(e.to)}';
       subtitle = 'Payment · ${shortDate(e.date)}';
       trailing = _effect(colors, e);
     } else {
-      icon = Icons.receipt_long_rounded;
-      iconColor = colors.brandTeal;
+      icon = Icons.receipt_long_outlined;
       title = e.description;
       subtitle =
           '${_name(e.payer)} paid ${formatMoney(e.amount, _snap.currency)} · '
@@ -548,13 +578,13 @@ class _ExpensesScreenState extends State<ExpensesScreen>
     return InkWell(
       onTap: () => _openDetail(item),
       child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: 64.h),
+        constraints: const BoxConstraints(minHeight: 64),
         child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 10.h),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           child: Row(
             children: [
               EntryIconTile(icon: icon, color: iconColor),
-              SizedBox(width: 12.w),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -563,26 +593,26 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                       title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 15.sp,
-                        fontWeight: FontWeight.w600,
-                        fontStyle: italic ? FontStyle.italic : null,
-                        color: colors.textPrimary,
+                      style: AppTextStyles.titleMedium.copyWith(
+                        color: italic
+                            ? colors.textSecondary
+                            : colors.textPrimary,
                       ),
                     ),
-                    SizedBox(height: 2.h),
+                    const SizedBox(height: 2),
                     Text(
                       subtitle,
-                      style: TextStyle(
-                        fontSize: 12.sp,
+                      style: AppTextStyles.figure.copyWith(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w400,
+                        height: 1.3,
                         color: colors.textSecondary,
-                        fontFeatures: tabularFigures,
                       ),
                     ),
                   ],
                 ),
               ),
-              if (trailing != null) ...[SizedBox(width: 8.w), trailing],
+              if (trailing != null) ...[const SizedBox(width: 12), trailing],
             ],
           ),
         ),
@@ -595,7 +625,7 @@ class _ExpensesScreenState extends State<ExpensesScreen>
     final effect = e.effectOn(_me);
     final settlement = e.kind == EntryKind.settlement;
     final (String word, Color color) = effect == 0
-        ? ('not involved', colors.textSecondary)
+        ? ('not involved', colors.textMuted)
         : settlement
         ? (effect > 0 ? 'you paid' : 'you received', colors.textPrimary)
         : effect > 0
@@ -604,23 +634,20 @@ class _ExpensesScreenState extends State<ExpensesScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        Text(
-          word,
-          style: TextStyle(fontSize: 11.sp, color: color),
-        ),
+        Text(word, style: AppTextStyles.labelSmall.copyWith(color: color)),
         if (effect != 0)
           Text(
             formatMoney(effect.abs(), _snap.currency),
-            style: TextStyle(
-              fontSize: 14.sp,
-              fontWeight: FontWeight.w700,
-              color: color,
-              fontFeatures: tabularFigures,
-            ),
+            style: AppTextStyles.amount.copyWith(fontSize: 16, color: color),
           ),
       ],
     );
   }
+
+  /// Space below a list so its last row can scroll clear of the "Add
+  /// expense" button: the button (56) and its margin (16), a gap, and the
+  /// system navigation bar, which lifts the button by its height.
+  double get _fabClearance => 96 + MediaQuery.paddingOf(context).bottom;
 
   // ── Balances ────────────────────────────────────────────────────────────────
 
@@ -637,25 +664,27 @@ class _ExpensesScreenState extends State<ExpensesScreen>
     final suggestions = known ? Ledger.suggestions(balances) : <Transfer>[];
     final canWrite = _writeBlocker == null;
     return ListView(
-      padding: EdgeInsets.only(bottom: 96.h),
+      padding: EdgeInsets.only(top: 8, bottom: _fabClearance),
       children: [
         if (!known)
           Padding(
-            padding: EdgeInsets.fromLTRB(16.w, 16.h, 16.w, 4.h),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  Icons.lock_outline_rounded,
-                  size: 20.r,
-                  color: colors.textSecondary,
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Icon(
+                    Icons.lock_outline,
+                    size: 18,
+                    color: colors.textSecondary,
+                  ),
                 ),
-                SizedBox(width: 10.w),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     'Balances appear once this phone can read every entry.',
-                    style: TextStyle(
-                      fontSize: 14.sp,
+                    style: AppTextStyles.bodyMedium.copyWith(
                       color: colors.textSecondary,
                     ),
                   ),
@@ -666,57 +695,11 @@ class _ExpensesScreenState extends State<ExpensesScreen>
         else
           for (final p in people) _balanceRow(colors, p, balances[p] ?? 0),
         if (suggestions.isNotEmpty) ...[
-          Semantics(
-            header: true,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(16.w, 20.h, 16.w, 6.h),
-              child: Text(
-                'Suggested payments',
-                style: TextStyle(
-                  fontSize: 13.sp,
-                  fontWeight: FontWeight.w700,
-                  color: colors.textSecondary,
-                ),
-              ),
-            ),
-          ),
-          for (final t in suggestions)
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 6.h),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${_name(t.from)} ${t.from == _me ? 'pay' : 'pays'} '
-                      '${t.to == _me ? 'you' : _name(t.to)} '
-                      '${formatMoney(t.amount, _snap.currency)}',
-                      style: TextStyle(
-                        fontSize: 14.sp,
-                        color: colors.textPrimary,
-                        fontFeatures: tabularFigures,
-                      ),
-                    ),
-                  ),
-                  SizedBox(width: 8.w),
-                  OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(64, 48),
-                    ),
-                    onPressed: canWrite && !_busy
-                        ? () => _recordPayment(
-                            from: t.from,
-                            to: t.to,
-                            amount: t.amount,
-                          )
-                        : null,
-                    child: const Text('Record'),
-                  ),
-                ],
-              ),
-            ),
+          _sectionLabel(colors, 'Suggested payments'),
+          for (final t in suggestions) _suggestionRow(colors, t, canWrite),
         ],
         Padding(
-          padding: EdgeInsets.fromLTRB(8.w, 12.h, 8.w, 0),
+          padding: const EdgeInsets.fromLTRB(4, 12, 16, 0),
           child: Align(
             alignment: Alignment.centerLeft,
             child: TextButton.icon(
@@ -735,6 +718,57 @@ class _ExpensesScreenState extends State<ExpensesScreen>
     );
   }
 
+  /// "Bob pays Alice  ₹450.00  [Record]": words left, amount in the right
+  /// column, read as one sentence.
+  Widget _suggestionRow(AppColors colors, Transfer t, bool canWrite) {
+    final who =
+        '${_name(t.from)} ${t.from == _me ? 'pay' : 'pays'} '
+        '${t.to == _me ? 'you' : _name(t.to)}';
+    final money = formatMoney(t.amount, _snap.currency);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              label: '$who $money',
+              excludeSemantics: true,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      who,
+                      style: AppTextStyles.bodyLarge.copyWith(
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Text(
+                    money,
+                    style: AppTextStyles.amount.copyWith(
+                      fontSize: 16,
+                      color: colors.textPrimary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(minimumSize: const Size(64, 48)),
+            onPressed: canWrite && !_busy
+                ? () => _recordPayment(from: t.from, to: t.to, amount: t.amount)
+                : null,
+            child: const Text('Record'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// One ledger line: who on the left, the amount in the right column.
   Widget _balanceRow(AppColors colors, String uid, int balance) {
     final look = BalanceLook.of(balance, _snap.currency, colors);
     final former = !_snap.members.contains(uid);
@@ -746,39 +780,50 @@ class _ExpensesScreenState extends State<ExpensesScreen>
           : '$name${former ? ', former member' : ''}, $status.',
       excludeSemantics: true,
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 10.h),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Row(
           children: [
             InitialsAvatar(
               photoUrl: _profiles[uid]?.photoUrl,
               name: name,
-              radius: 20.r,
+              radius: 20,
             ),
-            SizedBox(width: 12.w),
+            const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    former ? '$name · Former member' : name,
-                    style: TextStyle(
-                      fontSize: 15.sp,
-                      fontWeight: FontWeight.w600,
+                  Text.rich(
+                    TextSpan(
+                      text: name,
+                      children: [
+                        if (former)
+                          TextSpan(
+                            text: ' · Former member',
+                            style: AppTextStyles.bodyMedium.copyWith(
+                              color: colors.textMuted,
+                            ),
+                          ),
+                      ],
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyles.titleMedium.copyWith(
                       color: colors.textPrimary,
                     ),
                   ),
-                  SizedBox(height: 2.h),
+                  const SizedBox(height: 2),
                   Row(
                     children: [
-                      Icon(look.icon, size: 14.r, color: look.color),
-                      SizedBox(width: 4.w),
+                      Icon(look.icon, size: 14, color: look.color),
+                      const SizedBox(width: 4),
                       Flexible(
                         child: Text(
-                          status,
-                          style: TextStyle(
-                            fontSize: 13.sp,
+                          uid == _me ? look.mineVerb : look.verb,
+                          style: AppTextStyles.bodyMedium.copyWith(
+                            fontSize: 13,
+                            height: 1.3,
                             color: look.color,
-                            fontFeatures: tabularFigures,
                           ),
                         ),
                       ),
@@ -787,6 +832,16 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                 ],
               ),
             ),
+            if (balance != 0) ...[
+              const SizedBox(width: 12),
+              Text(
+                formatMoney(balance.abs(), _snap.currency),
+                style: AppTextStyles.amount.copyWith(
+                  fontSize: 16,
+                  color: look.color,
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -798,42 +853,42 @@ class _ExpensesScreenState extends State<ExpensesScreen>
   Widget _empty(AppColors colors, {required bool started}) {
     return Center(
       child: SingleChildScrollView(
-        padding: EdgeInsets.symmetric(horizontal: 32.w, vertical: 24.h),
+        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              Icons.receipt_long_rounded,
-              size: 48.r,
-              color: colors.brandTeal,
+              Icons.receipt_long_outlined,
+              size: 48,
+              color: colors.textMuted,
             ),
-            SizedBox(height: 12.h),
+            const SizedBox(height: 16),
             Text(
               'No expenses yet',
               textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 18.sp,
-                fontWeight: FontWeight.w700,
+              style: AppTextStyles.headlineMedium.copyWith(
                 color: colors.textPrimary,
               ),
             ),
-            SizedBox(height: 8.h),
+            const SizedBox(height: 8),
             Text(
               'Add what you spend together. Everyone here sees the same '
               'balances. Amounts are end-to-end encrypted.',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 14.sp, color: colors.textSecondary),
+              style: AppTextStyles.bodyMedium.copyWith(
+                color: colors.textSecondary,
+              ),
             ),
             if (!started) ...[
-              SizedBox(height: 20.h),
+              const SizedBox(height: 24),
               FilledButton.icon(
                 style: FilledButton.styleFrom(minimumSize: const Size(160, 48)),
                 onPressed: _busy ? null : _start,
                 icon: _busy
                     ? SizedBox(
-                        width: 20.r,
-                        height: 20.r,
-                        child: KrushSpinner(size: 14.r, color: Colors.white),
+                        width: 20,
+                        height: 20,
+                        child: KrushSpinner(size: 14, color: colors.textMuted),
                       )
                     : const Icon(Icons.add_rounded),
                 label: const Text('Add expense'),
@@ -850,26 +905,28 @@ class _ExpensesScreenState extends State<ExpensesScreen>
         error is FirebaseException && error.code == 'permission-denied';
     return Center(
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 32.w),
+        padding: const EdgeInsets.symmetric(horizontal: 32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              denied ? Icons.lock_outline_rounded : Icons.cloud_off_rounded,
-              size: 44.r,
-              color: colors.brandTeal,
+              denied ? Icons.lock_outline : Icons.cloud_off_outlined,
+              size: 48,
+              color: colors.textMuted,
             ),
-            SizedBox(height: 12.h),
+            const SizedBox(height: 16),
             Text(
               denied
                   ? 'You\'re no longer in this chat, so you can\'t see its '
                         'expenses.'
                   : 'Couldn\'t load expenses.',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 15.sp, color: colors.textPrimary),
+              style: AppTextStyles.bodyLarge.copyWith(
+                color: colors.textPrimary,
+              ),
             ),
             if (!denied) ...[
-              SizedBox(height: 12.h),
+              const SizedBox(height: 16),
               OutlinedButton(
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size(96, 48),
@@ -885,12 +942,12 @@ class _ExpensesScreenState extends State<ExpensesScreen>
   }
 
   Widget _skeleton(AppColors colors) {
-    Widget bar(double w, double h) => Container(
+    Widget bar(double w, double h, {bool round = false}) => Container(
       width: w,
       height: h,
       decoration: BoxDecoration(
-        color: colors.textSecondary.withAlpha(40),
-        borderRadius: BorderRadius.circular(6.r),
+        color: colors.surfaceRaised,
+        borderRadius: BorderRadius.circular(round ? h / 2 : 6),
       ),
     );
     return Semantics(
@@ -898,38 +955,153 @@ class _ExpensesScreenState extends State<ExpensesScreen>
       child: ExcludeSemantics(
         child: ListView(
           physics: const NeverScrollableScrollPhysics(),
-          padding: EdgeInsets.all(16.r),
+          padding: const EdgeInsets.all(16),
           children: [
             Container(
-              height: 110.h,
+              height: 148,
               decoration: BoxDecoration(
                 color: colors.surface,
-                borderRadius: BorderRadius.circular(16.r),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: colors.border),
               ),
             ),
-            SizedBox(height: 16.h),
+            const SizedBox(height: 16),
             for (var i = 0; i < 5; i++)
               Padding(
-                padding: EdgeInsets.symmetric(vertical: 12.h),
+                padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Row(
                   children: [
-                    bar(40.r, 40.r),
-                    SizedBox(width: 12.w),
+                    bar(40, 40, round: true),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          bar(160.w, 14.h),
-                          SizedBox(height: 6.h),
-                          bar(110.w, 10.h),
+                          bar(160, 16),
+                          const SizedBox(height: 8),
+                          bar(112, 12),
                         ],
                       ),
                     ),
-                    bar(56.w, 14.h),
+                    bar(56, 16),
                   ],
                 ),
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The tear line across the balance slip: a half-circle notch cut into each
+/// side and a dashed rule between them, all in the hairline colour. The
+/// notches are filled with the page background, so the slip must sit
+/// directly on [AppColors.background].
+class _Perforation extends StatelessWidget {
+  final AppColors colors;
+
+  const _Perforation({required this.colors});
+
+  @override
+  Widget build(BuildContext context) {
+    return ExcludeSemantics(
+      child: SizedBox(
+        height: 16,
+        width: double.infinity,
+        child: CustomPaint(
+          painter: _PerforationPainter(
+            line: colors.border,
+            cut: colors.background,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PerforationPainter extends CustomPainter {
+  final Color line;
+  final Color cut;
+
+  const _PerforationPainter({required this.line, required this.cut});
+
+  static const _notch = 8.0;
+  static const _dash = 4.0;
+  static const _gap = 4.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final y = size.height / 2;
+    final stroke = Paint()
+      ..color = line
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    final fill = Paint()..color = cut;
+
+    // The card's 1 px border runs half a pixel outside this box on each
+    // side; centre the notches on it so they bite through the edge.
+    final left = Offset(-0.5, y);
+    final right = Offset(size.width + 0.5, y);
+    canvas.drawCircle(left, _notch, fill);
+    canvas.drawCircle(right, _notch, fill);
+    canvas.drawArc(
+      Rect.fromCircle(center: left, radius: _notch),
+      -math.pi / 2,
+      math.pi,
+      false,
+      stroke,
+    );
+    canvas.drawArc(
+      Rect.fromCircle(center: right, radius: _notch),
+      math.pi / 2,
+      math.pi,
+      false,
+      stroke,
+    );
+
+    final end = size.width - _notch - 4;
+    for (var x = _notch + 4; x < end; x += _dash + _gap) {
+      canvas.drawLine(
+        Offset(x, y),
+        Offset(math.min(x + _dash, end), y),
+        stroke,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PerforationPainter old) =>
+      old.line != line || old.cut != cut;
+}
+
+/// Quiet "Settled" stamp on the slip when the balance is exactly zero.
+/// Decorative: the slip's Semantics label already says "All settled up".
+class _SettledStamp extends StatelessWidget {
+  final AppColors colors;
+
+  const _SettledStamp({required this.colors});
+
+  @override
+  Widget build(BuildContext context) {
+    return ExcludeSemantics(
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: Transform.rotate(
+          angle: -4 * math.pi / 180,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: colors.textMuted),
+            ),
+            child: Text(
+              'Settled',
+              style: AppTextStyles.labelMedium.copyWith(
+                color: colors.textMuted,
+              ),
+            ),
+          ),
         ),
       ),
     );

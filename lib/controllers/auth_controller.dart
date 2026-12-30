@@ -10,6 +10,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:krushchat/Services/account_deletion_service.dart';
 import 'package:krushchat/Services/email_verification_service.dart';
 import 'package:krushchat/Services/encryption_service.dart';
+import 'package:krushchat/Services/firestore_session_reset.dart';
 import 'package:krushchat/Services/key_backup_service.dart';
 import 'package:krushchat/Services/notification_service.dart';
 import 'package:krushchat/Services/user_service.dart';
@@ -59,6 +60,9 @@ class AuthController extends GetxController {
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _privateSub;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _publicSub;
   String? _localSessionId;
+
+  // A fresh Firestore client per signed-in session (see the class).
+  final FirestoreSessionReset _firestoreReset = FirestoreSessionReset();
 
   // Set by the login screen right before an interactive sign-in, so the auth
   // listener knows to start a NEW session (and kick other devices) instead of
@@ -176,11 +180,17 @@ class AuthController extends GetxController {
       _skipRestoreUid = null;
       _heldFresh = false;
       _heldUsername = null;
+      _firestoreReset.onSignedOut();
       isLoading.value = false;
       return;
     }
 
+    // The previous session's Firestore client must be gone before this
+    // user's setup reads or writes anything.
     isLoading.value = true;
+    await _firestoreReset.beforeSignIn();
+    if (generation != _authGeneration) return;
+
     final fresh = _freshSignIn;
     final pendingName = _pendingUsername;
     _freshSignIn = false;
@@ -506,12 +516,14 @@ class AuthController extends GetxController {
     } catch (_) {}
     await _auth.signOut();
 
+    // Theme's neutral snackbar colours, not an alarm red: nothing broke.
+    final snack = Get.theme.snackBarTheme;
     Get.snackbar(
-      'Session Expired',
+      'Signed out',
       'Your account was signed in on another device.',
       snackPosition: SnackPosition.TOP,
-      backgroundColor: Colors.redAccent,
-      colorText: Colors.white,
+      backgroundColor: snack.backgroundColor,
+      colorText: snack.contentTextStyle?.color,
       duration: const Duration(seconds: 4),
       margin: const EdgeInsets.all(12),
     );

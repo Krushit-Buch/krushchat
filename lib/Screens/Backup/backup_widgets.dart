@@ -1,68 +1,58 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:krushchat/theme/app_colors.dart';
+import 'package:krushchat/theme/app_text_styles.dart';
 import 'package:krushchat/theme/app_theme.dart';
+import 'package:krushchat/widgets/seal_mark.dart';
 
-/// Monospace style for recovery keys (readable, unambiguous columns).
-const recoveryKeyFont = TextStyle(
-  fontFamily: 'monospace',
-  fontFamilyFallback: ['Menlo', 'Courier New', 'Courier'],
-  letterSpacing: 1.2,
-  fontFeatures: [FontFeature.tabularFigures()],
-);
+/// Size of the glyph above a backup screen's title.
+const double _headerGlyphSize = 40;
 
-/// Icon tile + heading + supporting text, shared by the backup screens.
+/// Glyph + title + explanation, shared by the backup screens.
+///
+/// Pass [icon] for a plain Material icon, or leave it null to show the seal
+/// (the backup itself is what's sealed: overview, setup, restore).
 class BackupHeader extends StatelessWidget {
   const BackupHeader({
     super.key,
-    required this.icon,
+    this.icon,
     required this.title,
     required this.body,
     this.tone,
   });
 
-  final IconData icon;
+  /// Null shows the seal.
+  final IconData? icon;
   final String title;
   final String body;
 
-  /// Icon colour; defaults to the primary colour.
+  /// Glyph colour, for states that need attention (`colors.error`).
+  /// Defaults to the primary text colour.
   final Color? tone;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<AppColors>()!;
-    final text = Theme.of(context).textTheme;
-    final c = tone ?? colors.primary;
+    final c = tone ?? colors.textPrimary;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          width: 56,
-          height: 56,
-          decoration: BoxDecoration(
-            color: c.withAlpha(24),
-            borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-          ),
-          child: Icon(icon, color: c, size: 30),
-        ),
-        SizedBox(height: AppTheme.spacingMd.h),
+        icon == null
+            ? SealGlyph(size: _headerGlyphSize, color: c)
+            : Icon(icon, size: _headerGlyphSize, color: c),
+        const SizedBox(height: AppTheme.spacingMd),
         Semantics(
           header: true,
           child: Text(
             title,
-            style: text.titleLarge?.copyWith(
-              fontWeight: FontWeight.w700,
+            style: AppTextStyles.headlineMedium.copyWith(
               color: colors.textPrimary,
             ),
           ),
         ),
-        SizedBox(height: AppTheme.spacingSm.h),
+        const SizedBox(height: AppTheme.spacingSm),
         Text(
           body,
-          style: text.bodyLarge?.copyWith(
-            color: colors.textSecondary,
-            height: 1.5,
-          ),
+          style: AppTextStyles.bodyMedium.copyWith(color: colors.textSecondary),
         ),
       ],
     );
@@ -88,29 +78,32 @@ class BackupPrimaryButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return FilledButton(
       onPressed: busy ? null : onPressed,
-      style: FilledButton.styleFrom(
-        minimumSize: const Size.fromHeight(52),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-        ),
-      ),
       child: busy
           ? Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.2,
-                    color: Theme.of(context).colorScheme.onPrimary,
-                  ),
-                ),
+                const BackupSpinner(),
                 const SizedBox(width: AppTheme.spacingSm),
                 Flexible(child: Text(busyLabel ?? label)),
               ],
             )
-          : Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+          : Text(label),
+    );
+  }
+}
+
+/// Small spinner for a busy (disabled) filled button. Drawn in the disabled
+/// foreground colour so it shows on the disabled fill.
+class BackupSpinner extends StatelessWidget {
+  const BackupSpinner({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).extension<AppColors>()!;
+    return SizedBox(
+      width: 16,
+      height: 16,
+      child: CircularProgressIndicator(strokeWidth: 2, color: colors.textMuted),
     );
   }
 }
@@ -134,15 +127,16 @@ class BackupTextButton extends StatelessWidget {
     return TextButton(
       onPressed: onPressed,
       style: TextButton.styleFrom(
-        minimumSize: const Size.fromHeight(48),
+        minimumSize: const Size.fromHeight(AppTheme.controlHeight),
         foregroundColor: destructive ? colors.error : null,
       ),
-      child: Text(label),
+      child: Text(label, textAlign: TextAlign.center),
     );
   }
 }
 
-/// Bordered note (info or warning) with an icon.
+/// Quiet note on a raised surface. [warning] marks the icon in the error
+/// colour; the panel itself stays neutral.
 class BackupNote extends StatelessWidget {
   const BackupNote({
     super.key,
@@ -158,34 +152,34 @@ class BackupNote extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<AppColors>()!;
-    final c = warning ? colors.error : colors.primary;
     return Semantics(
       container: true,
       child: Container(
-        padding: const EdgeInsets.all(AppTheme.spacingMd),
+        padding: const EdgeInsets.all(AppTheme.spacing12),
         decoration: BoxDecoration(
-          color: c.withAlpha(18),
+          color: colors.surfaceRaised,
           borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-          border: Border.all(color: c.withAlpha(70)),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(
-              icon ??
-                  (warning
-                      ? Icons.warning_amber_rounded
-                      : Icons.info_outline_rounded),
-              size: 20,
-              color: c,
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: Icon(
+                icon ??
+                    (warning
+                        ? Icons.warning_amber_rounded
+                        : Icons.info_outline_rounded),
+                size: AppTheme.iconSizeSm,
+                color: warning ? colors.error : colors.textSecondary,
+              ),
             ),
             const SizedBox(width: AppTheme.spacingSm),
             Expanded(
               child: Text(
                 text,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: colors.textPrimary,
-                  height: 1.45,
+                style: AppTextStyles.bodyMedium.copyWith(
+                  color: warning ? colors.textPrimary : colors.textSecondary,
                 ),
               ),
             ),

@@ -4,7 +4,6 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:krushchat/Screens/Expenses/expense_widgets.dart';
 import 'package:krushchat/Screens/Expenses/expenses_screen.dart';
@@ -16,9 +15,11 @@ import 'package:krushchat/Services/ledger_service.dart';
 import 'package:krushchat/Services/user_service.dart';
 import 'package:krushchat/models/user_model.dart';
 import 'package:krushchat/theme/app_colors.dart';
+import 'package:krushchat/theme/app_text_styles.dart';
 import 'package:krushchat/utils/log.dart';
 import 'package:krushchat/widgets/initials_avatar.dart';
 import 'package:krushchat/widgets/krush_loader.dart';
+import 'package:krushchat/widgets/seal_mark.dart';
 
 /// Group name, members and admin actions. Everyone can leave.
 class GroupInfoScreen extends StatefulWidget {
@@ -108,13 +109,13 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(Icons.receipt_long_rounded, size: 18.r, color: colors.textPrimary),
-        SizedBox(width: 8.w),
+        Icon(Icons.receipt_long_rounded, size: 18, color: colors.textPrimary),
+        const SizedBox(width: 8),
         Expanded(
           child: Text(
             '$text Expenses stay in the chat; they\'ll show as a former '
             'member.',
-            style: TextStyle(color: colors.textPrimary, fontSize: 14.sp),
+            style: AppTextStyles.bodyMedium.copyWith(color: colors.textPrimary),
           ),
         ),
       ],
@@ -127,7 +128,6 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
         chatId: widget.chatId,
         chatTitle: _title ?? GroupService.fallbackTitle,
       ),
-      transition: Transition.rightToLeft,
     );
   }
 
@@ -231,7 +231,6 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
           );
         },
       ),
-      transition: Transition.rightToLeft,
     );
   }
 
@@ -316,14 +315,13 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: colors.surface,
         title: Text(title),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(body, style: TextStyle(color: colors.textSecondary)),
-            if (warning != null) ...[SizedBox(height: 14.h), warning],
+            Text(body),
+            if (warning != null) ...[const SizedBox(height: 12), warning],
           ],
         ),
         actions: [
@@ -333,13 +331,10 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text(
-              action,
-              style: TextStyle(
-                color: destructive ? colors.error : colors.brandTeal,
-                fontWeight: destructive ? null : FontWeight.w600,
-              ),
+            style: TextButton.styleFrom(
+              foregroundColor: destructive ? colors.error : colors.primary,
             ),
+            child: Text(action),
           ),
         ],
       ),
@@ -362,7 +357,6 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     return PopScope(
       canPop: !_busy,
       child: Scaffold(
-        backgroundColor: colors.background,
         appBar: AppBar(title: const Text('Group info')),
         body: _loading
             ? const Center(child: KrushSpinner())
@@ -376,18 +370,16 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   Widget _goneState(AppColors colors) {
     return Center(
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 40.w),
+        padding: const EdgeInsets.symmetric(horizontal: 32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.group_off_rounded, size: 44.r, color: colors.brandTeal),
-            SizedBox(height: 12.h),
+            Icon(Icons.group_off_outlined, size: 48, color: colors.textMuted),
+            const SizedBox(height: 12),
             Text(
               'You\'re no longer in this group',
               textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 17.sp,
-                fontWeight: FontWeight.w700,
+              style: AppTextStyles.titleLarge.copyWith(
                 color: colors.textPrimary,
               ),
             ),
@@ -410,83 +402,86 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
         );
       });
 
-    return ListView(
-      padding: EdgeInsets.only(bottom: 24.h),
-      children: [
-        SizedBox(height: 24.h),
-        Center(child: GroupAvatar(radius: 40.r)),
-        SizedBox(height: 14.h),
-        Padding(
-          padding: EdgeInsets.symmetric(horizontal: 24.w),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Flexible(
-                child: Text(
-                  _title ?? GroupService.fallbackTitle,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 20.sp,
-                    fontWeight: FontWeight.w700,
-                    color: colors.textPrimary,
-                  ),
-                ),
-              ),
-              if (isAdmin)
-                IconButton(
-                  tooltip: 'Rename group',
-                  onPressed: _busy ? null : _rename,
-                  icon: Icon(Icons.edit_rounded, color: colors.brandTeal),
-                ),
-            ],
+    final memberRows = <Widget>[
+      if (isAdmin && info.members.length < GroupService.maxMembers)
+        ListTile(
+          enabled: !_busy,
+          onTap: _addPeople,
+          leading: SizedBox(
+            width: _avatarSize,
+            child: Icon(
+              Icons.person_add_outlined,
+              size: 24,
+              color: colors.primary,
+            ),
+          ),
+          title: Text(
+            'Add people',
+            style: AppTextStyles.bodyLarge.copyWith(color: colors.primary),
           ),
         ),
+      for (final uid in members) _memberTile(colors, info, uid, isAdmin),
+    ];
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 24, 16, 32),
+      children: [
+        const Center(child: GroupAvatar(radius: 40)),
+        const SizedBox(height: 12),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            // Balances the rename button so the name stays centred.
+            if (isAdmin) const SizedBox(width: 48),
+            Flexible(
+              child: Text(
+                _title ?? GroupService.fallbackTitle,
+                textAlign: TextAlign.center,
+                style: AppTextStyles.headlineMedium.copyWith(
+                  color: colors.textPrimary,
+                ),
+              ),
+            ),
+            if (isAdmin)
+              IconButton(
+                tooltip: 'Rename group',
+                onPressed: _busy ? null : _rename,
+                icon: Icon(
+                  Icons.edit_outlined,
+                  size: 24,
+                  color: colors.textSecondary,
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 4),
         Text(
           '${info.members.length} of ${GroupService.maxMembers} members',
           textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 13.sp, color: colors.textSecondary),
+          style: AppTextStyles.bodyMedium.copyWith(color: colors.textMuted),
         ),
-        SizedBox(height: 12.h),
-        _expensesRow(colors),
-        SizedBox(height: 8.h),
+        const SizedBox(height: 24),
+        _Group(colors: colors, children: [_expensesRow(colors)]),
         _section(colors, 'Members'),
-        if (isAdmin && info.members.length < GroupService.maxMembers)
-          ListTile(
-            enabled: !_busy,
-            onTap: _addPeople,
-            leading: CircleAvatar(
-              radius: 20.r,
-              backgroundColor: colors.brandTeal,
-              child: const Icon(
-                Icons.person_add_alt_1_rounded,
-                color: Colors.white,
-              ),
-            ),
-            title: Text(
-              'Add people',
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-                color: colors.brandTeal,
-              ),
-            ),
-          ),
-        for (final uid in members) _memberTile(colors, info, uid, isAdmin),
-        SizedBox(height: 12.h),
+        _Group(colors: colors, dividerIndent: 72, children: memberRows),
+        const SizedBox(height: 16),
         Padding(
-          padding: EdgeInsets.symmetric(horizontal: 20.w),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.lock_rounded, size: 14.r, color: colors.brandTeal),
-              SizedBox(width: 8.w),
+              const Padding(
+                padding: EdgeInsets.only(top: 2),
+                child: SealGlyph(size: 14),
+              ),
+              const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   'Messages and the group name are end-to-end encrypted for '
                   'the people in the group. New members don\'t see earlier '
                   'messages.',
-                  style: TextStyle(
-                    fontSize: 12.sp,
-                    height: 1.5,
+                  style: AppTextStyles.labelSmall.copyWith(
+                    height: 1.4,
                     color: colors.textSecondary,
                   ),
                 ),
@@ -494,29 +489,14 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
             ],
           ),
         ),
-        SizedBox(height: 24.h),
-        Padding(
-          padding: EdgeInsets.symmetric(horizontal: 20.w),
-          child: SizedBox(
-            height: 52.h,
-            child: OutlinedButton.icon(
-              onPressed: _busy ? null : _leave,
-              icon: Icon(Icons.logout_rounded, color: colors.error),
-              label: Text(
-                'Leave group',
-                style: TextStyle(
-                  color: colors.error,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 15.sp,
-                ),
-              ),
-              style: OutlinedButton.styleFrom(
-                side: BorderSide(color: colors.error.withAlpha(120)),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14.r),
-                ),
-              ),
-            ),
+        const SizedBox(height: 24),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : _leave,
+          icon: const Icon(Icons.logout_outlined, size: 24),
+          label: const Text('Leave group'),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: colors.error,
+            side: BorderSide(color: colors.error),
           ),
         ),
       ],
@@ -538,20 +518,10 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     return ListTile(
       minTileHeight: 56,
       onTap: _openExpenses,
-      leading: CircleAvatar(
-        radius: 20.r,
-        backgroundColor: colors.brandTeal.withAlpha(30),
-        child: Icon(Icons.receipt_long_rounded, color: colors.brandTeal),
-      ),
-      title: Text(
-        'Expenses',
-        style: TextStyle(
-          fontWeight: FontWeight.w600,
-          color: colors.textPrimary,
-        ),
-      ),
+      leading: const Icon(Icons.receipt_long_outlined, size: 24),
+      title: const Text('Expenses'),
       subtitle: Text(subtitle),
-      trailing: const Icon(Icons.chevron_right_rounded),
+      trailing: Icon(Icons.chevron_right, size: 24, color: colors.textMuted),
     );
   }
 
@@ -570,31 +540,15 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
       leading: InitialsAvatar(
         photoUrl: user?.photoUrl,
         name: user?.username ?? name,
-        radius: 20.r,
+        radius: _avatarSize / 2,
       ),
-      title: Text(
-        name,
-        style: TextStyle(
-          fontWeight: FontWeight.w500,
-          color: colors.textPrimary,
-        ),
-      ),
-      subtitle: badges.isEmpty
-          ? null
-          : Text(
-              badges.join(' · '),
-              style: TextStyle(
-                color: colors.brandTeal,
-                fontSize: 12.sp,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
+      title: Text(name),
+      subtitle: badges.isEmpty ? null : Text(badges.join(' · ')),
       trailing: iAmAdmin && uid != _me
           ? PopupMenuButton<_MemberAction>(
               tooltip: 'Options for $name',
               enabled: !_busy,
-              icon: Icon(Icons.more_vert_rounded, color: colors.textSecondary),
-              color: colors.surface,
+              icon: Icon(Icons.more_vert, color: colors.textSecondary),
               onSelected: (action) {
                 final target = user ?? UserModel(uid: uid, username: name);
                 switch (action) {
@@ -618,7 +572,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                 PopupMenuItem(
                   value: _MemberAction.remove,
                   child: _menuRow(
-                    Icons.person_remove_alt_1_rounded,
+                    Icons.person_remove_outlined,
                     'Remove from group',
                     colors.error,
                   ),
@@ -632,28 +586,61 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   Widget _menuRow(IconData icon, String label, Color color) {
     return Row(
       children: [
-        Icon(icon, size: 20, color: color),
+        Icon(icon, size: 24, color: color),
         const SizedBox(width: 12),
-        Text(label, style: TextStyle(color: color)),
+        Text(label, style: AppTextStyles.bodyLarge.copyWith(color: color)),
       ],
     );
   }
 
   Widget _section(AppColors colors, String text) {
     return Padding(
-      padding: EdgeInsets.fromLTRB(20.w, 8.h, 20.w, 4.h),
+      padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
       child: Semantics(
         header: true,
         child: Text(
-          text.toUpperCase(),
-          style: TextStyle(
-            fontSize: 12.sp,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 1.2,
+          text,
+          style: AppTextStyles.sectionLabel.copyWith(
             color: colors.textSecondary,
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Diameter of member avatars; the "Add people" icon is centred in the same
+/// width so row text lines up.
+const double _avatarSize = 40;
+
+/// Rows grouped in one surface container with a hairline border, separated
+/// by dividers inset to the row text.
+class _Group extends StatelessWidget {
+  final AppColors colors;
+  final List<Widget> children;
+  final double dividerIndent;
+
+  const _Group({
+    required this.colors,
+    required this.children,
+    this.dividerIndent = 56,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = <Widget>[];
+    for (var i = 0; i < children.length; i++) {
+      if (i > 0) rows.add(Divider(height: 1, indent: dividerIndent));
+      rows.add(children[i]);
+    }
+    return Material(
+      color: colors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: colors.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(children: rows),
     );
   }
 }
@@ -694,9 +681,7 @@ class _RenameDialogState extends State<_RenameDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<AppColors>()!;
     return AlertDialog(
-      backgroundColor: colors.surface,
       title: const Text('Group name'),
       content: TextField(
         controller: _controller,

@@ -3,8 +3,6 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:krushchat/Screens/Groups/member_picker_screen.dart';
 import 'package:krushchat/Screens/Groups/new_group_screen.dart';
@@ -14,8 +12,9 @@ import 'package:krushchat/Services/chat_service.dart';
 import 'package:krushchat/Services/group_service.dart';
 import 'package:krushchat/Services/user_service.dart';
 import 'package:krushchat/theme/app_colors.dart';
+import 'package:krushchat/theme/app_text_styles.dart';
+import 'package:krushchat/theme/app_theme.dart';
 import 'package:krushchat/utils/log.dart';
-import 'package:krushchat/widgets/avatar_image.dart';
 import 'package:krushchat/widgets/initials_avatar.dart';
 import 'package:krushchat/widgets/krush_loader.dart';
 import '../models/user_model.dart';
@@ -27,8 +26,7 @@ class ChatListScreen extends StatefulWidget {
   State<ChatListScreen> createState() => _ChatListScreenState();
 }
 
-class _ChatListScreenState extends State<ChatListScreen>
-    with SingleTickerProviderStateMixin {
+class _ChatListScreenState extends State<ChatListScreen> {
   final ChatService _chatService = ChatService();
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
@@ -50,45 +48,28 @@ class _ChatListScreenState extends State<ChatListScreen>
       UserService.publicDoc(
         FirebaseAuth.instance.currentUser?.uid ?? '_',
       ).snapshots();
-  late final AnimationController _fabAnim;
-
-  @override
-  void initState() {
-    super.initState();
-    _fabAnim = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 600),
-    )..forward();
-  }
-
   @override
   void dispose() {
     _searchDebounce?.cancel();
     _searchController.dispose();
-    _fabAnim.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<AppColors>()!;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.light,
-        statusBarBrightness: Brightness.dark,
-      ),
-      child: Scaffold(
-        backgroundColor: colors.background,
-        body: Column(
+    return Scaffold(
+      backgroundColor: colors.surface,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
           children: [
-            _buildHeader(colors, isDark),
+            _buildHeader(colors),
             _buildSearchBar(colors),
             Expanded(
               child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 300),
+                duration: AppTheme.durationFast,
                 child: _showSearchResults
                     ? _buildSearchResults(colors)
                     : _buildRecentChats(colors),
@@ -101,151 +82,114 @@ class _ChatListScreenState extends State<ChatListScreen>
   }
 
   // ── Header ──────────────────────────────────────────────────────────────────
-  Widget _buildHeader(AppColors colors, bool isDark) {
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 14.h),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [colors.brandTeal, colors.brandTeal.withAlpha(210)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: colors.brandTeal.withAlpha(60),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
+  // Large "Chats" title; my avatar opens Profile; one action, New group.
+  Widget _buildHeader(AppColors colors) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 8, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text(
+                'Chats',
+                style: AppTextStyles.displayLarge.copyWith(
+                  color: colors.textPrimary,
+                ),
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'New group',
+            icon: Icon(Icons.group_add_outlined, color: colors.textPrimary),
+            onPressed: _openNewGroup,
+          ),
+          StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+            stream: _myProfile,
+            builder: (context, snapshot) {
+              final data = snapshot.data?.data();
+              final username = (data?['username'] as String?) ?? '';
+              final photoUrl = data?['photoUrl'] as String?;
+              // Label comes from Semantics only; the tooltip is visual, or
+              // VoiceOver reads "Profile Profile".
+              return Tooltip(
+                message: 'Profile',
+                excludeFromSemantics: true,
+                child: Semantics(
+                  button: true,
+                  label: 'Profile',
+                  excludeSemantics: true,
+                  child: InkResponse(
+                    onTap: () {
+                      FocusManager.instance.primaryFocus?.unfocus();
+                      Get.to(() => const ProfileScreen());
+                    },
+                    radius: 24,
+                    // 48 dp target around a 32 dp avatar.
+                    child: SizedBox.square(
+                      dimension: 48,
+                      child: Center(
+                        child: InitialsAvatar(
+                          photoUrl: photoUrl,
+                          name: username,
+                          radius: 16,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
         ],
-      ),
-      child: SafeArea(
-        bottom: false,
-        child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-          stream: _myProfile,
-          builder: (context, snapshot) {
-            final data = snapshot.data?.data();
-            final username = data?['username'] ?? 'KrushChat';
-            final photoUrl = data?['photoUrl'] as String?;
-
-            return Row(
-              children: [
-                // User avatar
-                GestureDetector(
-                  onTap: () {
-                    FocusManager.instance.primaryFocus?.unfocus();
-                    Get.to(
-                      () => const ProfileScreen(),
-                      transition: Transition.rightToLeft,
-                    );
-                  },
-                  child: Container(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: Colors.white.withAlpha(180),
-                        width: 2.5,
-                      ),
-                    ),
-                    child: CircleAvatar(
-                      radius: 16.r,
-                      backgroundColor: Colors.white.withAlpha(40),
-                      backgroundImage: avatarImageProvider(photoUrl),
-                      child: avatarImageProvider(photoUrl) == null
-                          ? Text(
-                              username.isNotEmpty
-                                  ? username[0].toUpperCase()
-                                  : '?',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 16.sp,
-                              ),
-                            )
-                          : null,
-                    ),
-                  ),
-                ),
-
-                SizedBox(width: 12.w),
-
-                // Username + subtitle
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        username,
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 17.sp,
-                          letterSpacing: 0.2,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ),
-
-                _HeaderAction(
-                  tooltip: 'New group',
-                  icon: const Icon(
-                    Icons.group_add_rounded,
-                    color: Colors.white,
-                    size: 22,
-                  ),
-                  onTap: _openNewGroup,
-                ),
-              ],
-            );
-          },
-        ),
       ),
     );
   }
 
   // ── Search bar ───────────────────────────────────────────────────────────────
   Widget _buildSearchBar(AppColors colors) {
-    return Container(
-      margin: EdgeInsets.fromLTRB(16.w, 14.h, 16.w, 0),
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(18.r),
-        boxShadow: [
-          BoxShadow(
-            color: colors.textSecondary.withAlpha(20),
-            blurRadius: 12,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
       child: TextField(
         controller: _searchController,
-        style: TextStyle(color: colors.textPrimary, fontSize: 14.sp),
+        style: AppTextStyles.bodyLarge.copyWith(color: colors.textPrimary),
+        textInputAction: TextInputAction.search,
+        autocorrect: false,
+        enableSuggestions: false,
         decoration: InputDecoration(
-          hintText: 'Search people or chats…',
-          hintStyle: TextStyle(color: colors.textSecondary, fontSize: 14.sp),
+          hintText: 'Search',
+          isDense: true,
+          filled: true,
+          fillColor: colors.surfaceRaised,
           prefixIcon: Icon(
             Icons.search_rounded,
-            color: colors.textSecondary,
+            color: colors.textMuted,
             size: 20,
           ),
           suffixIcon: _showSearchResults
               ? IconButton(
+                  tooltip: 'Clear search',
                   icon: Icon(
                     Icons.close_rounded,
-                    color: colors.textSecondary,
+                    color: colors.textMuted,
                     size: 20,
                   ),
                   onPressed: _clearSearch,
                 )
               : null,
-          border: InputBorder.none,
-          contentPadding: EdgeInsets.symmetric(
-            horizontal: 16.w,
-            vertical: 14.h,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+            borderSide: BorderSide.none,
           ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+            borderSide: BorderSide.none,
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+            borderSide: BorderSide(color: colors.primary, width: 1.5),
+          ),
+          contentPadding: const EdgeInsets.symmetric(vertical: 12),
         ),
         onChanged: (value) {
           final query = value.trim().toLowerCase();
@@ -322,11 +266,11 @@ class _ChatListScreenState extends State<ChatListScreen>
 
         return ListView(
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 12.h),
+          padding: const EdgeInsets.only(bottom: 24),
           children: [
             if (chatMatches.isNotEmpty) ...[
               _SearchSectionLabel(text: 'Chats', colors: colors),
-              for (final chat in chatMatches) ...[
+              for (final chat in chatMatches)
                 _SearchUserCard(
                   name: chat.title,
                   photoUrl: chat.photoUrl,
@@ -335,30 +279,29 @@ class _ChatListScreenState extends State<ChatListScreen>
                   actionLabel: 'Open',
                   onTap: () => _openChat(chat),
                 ),
-                SizedBox(height: 8.h),
-              ],
             ],
             if (peopleLoading || peopleFailed || people.isNotEmpty) ...[
-              if (chatMatches.isNotEmpty) SizedBox(height: 8.h),
               _SearchSectionLabel(text: 'People', colors: colors),
               if (peopleLoading)
-                Padding(
-                  padding: EdgeInsets.symmetric(vertical: 16.h),
-                  child: const Center(child: KrushSpinner()),
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 16),
+                  child: Center(child: KrushSpinner()),
                 )
               else if (peopleFailed)
                 Padding(
-                  padding: EdgeInsets.symmetric(vertical: 12.h),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
                   child: Text(
                     'Couldn\'t search for people. Check your connection.',
-                    style: TextStyle(
-                      fontSize: 13.sp,
+                    style: AppTextStyles.bodyMedium.copyWith(
                       color: colors.textSecondary,
                     ),
                   ),
                 )
               else
-                for (final user in people) ...[
+                for (final user in people)
                   _SearchUserCard(
                     name: user.username,
                     photoUrl: user.photoUrl,
@@ -366,8 +309,6 @@ class _ChatListScreenState extends State<ChatListScreen>
                     actionLabel: 'Message',
                     onTap: () => _startChat(user),
                   ),
-                  SizedBox(height: 8.h),
-                ],
             ],
           ],
         );
@@ -401,10 +342,12 @@ class _ChatListScreenState extends State<ChatListScreen>
                 'icon to create a group.',
           );
         }
-        return ListView.builder(
+        return ListView.separated(
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: EdgeInsets.symmetric(horizontal: 0, vertical: 10.h),
+          padding: const EdgeInsets.only(top: 4, bottom: 24),
           itemCount: chats.length,
+          // Hairline inset to the text column (16 + 48 avatar + 16).
+          separatorBuilder: (_, _) => const Divider(indent: 80),
           itemBuilder: (context, index) {
             final chat = chats[index];
             return _ChatTile(
@@ -436,40 +379,25 @@ class _ChatListScreenState extends State<ChatListScreen>
   }) {
     return Center(
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 40.w),
+        padding: const EdgeInsets.fromLTRB(40, 0, 40, 64),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 88.r,
-              height: 88.r,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    colors.brandTeal.withAlpha(20),
-                    colors.primary.withAlpha(20),
-                  ],
-                ),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(icon, size: 40.r, color: colors.brandTeal),
-            ),
-            SizedBox(height: 20.h),
+            Icon(icon, size: 40, color: colors.textMuted),
+            const SizedBox(height: 16),
             Text(
               title,
-              style: TextStyle(
-                fontSize: 18.sp,
-                fontWeight: FontWeight.w700,
+              style: AppTextStyles.headlineMedium.copyWith(
+                fontSize: 20,
                 color: colors.textPrimary,
               ),
+              textAlign: TextAlign.center,
             ),
-            SizedBox(height: 8.h),
+            const SizedBox(height: 8),
             Text(
               subtitle,
-              style: TextStyle(
-                fontSize: 13.sp,
+              style: AppTextStyles.bodyMedium.copyWith(
                 color: colors.textSecondary,
-                height: 1.5,
               ),
               textAlign: TextAlign.center,
             ),
@@ -488,30 +416,17 @@ class _ChatListScreenState extends State<ChatListScreen>
     return showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: colors.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20.r),
-        ),
-        title: Text(
-          'Delete chat?',
-          style: TextStyle(
-            color: colors.textPrimary,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
+        title: const Text('Delete chat?'),
         content: Text(
           chat.isGroup
               ? 'This removes ${chat.title} from your list and hides its messages on your side. You stay in the group, and it comes back when someone sends a message. To stop getting messages, leave the group in Group info.'
               : 'This removes the chat with ${chat.title} from your list and hides its messages on your side. ${chat.title} keeps their copy. It comes back if they message you again.',
-          style: TextStyle(color: colors.textSecondary),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: Text(
-              'Cancel',
-              style: TextStyle(color: colors.textSecondary),
-            ),
+            style: TextButton.styleFrom(foregroundColor: colors.textSecondary),
+            child: const Text('Cancel'),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
@@ -552,9 +467,9 @@ class _ChatListScreenState extends State<ChatListScreen>
 
   void _showError(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _openChat(ChatPreview chat) {
@@ -563,11 +478,7 @@ class _ChatListScreenState extends State<ChatListScreen>
       return;
     }
     FocusManager.instance.primaryFocus?.unfocus();
-    Get.to(
-      () => ChatScreen.group(chatId: chat.chatId, title: chat.title),
-      transition: Transition.rightToLeft,
-      duration: const Duration(milliseconds: 300),
-    );
+    Get.to(() => ChatScreen.group(chatId: chat.chatId, title: chat.title));
   }
 
   void _openNewGroup() {
@@ -584,25 +495,16 @@ class _ChatListScreenState extends State<ChatListScreen>
         maxSelected: GroupService.maxMembers - 1,
         suggestions: suggestions,
         onDone: (members) async {
-          await Get.to(
-            () => NewGroupScreen(members: members),
-            transition: Transition.rightToLeft,
-          );
+          await Get.to(() => NewGroupScreen(members: members));
         },
       ),
-      transition: Transition.rightToLeft,
-      duration: const Duration(milliseconds: 300),
     );
   }
 
   void _startChat(UserModel otherUser) {
     // Otherwise the search field regains focus (and the keyboard) on return.
     FocusManager.instance.primaryFocus?.unfocus();
-    Get.to(
-      () => ChatScreen(otherUser: otherUser),
-      transition: Transition.rightToLeft,
-      duration: const Duration(milliseconds: 300),
-    );
+    Get.to(() => ChatScreen(otherUser: otherUser));
   }
 
   void _clearSearch() {
@@ -617,44 +519,7 @@ class _ChatListScreenState extends State<ChatListScreen>
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Header icon button
-// ─────────────────────────────────────────────────────────────────────────────
-class _HeaderAction extends StatelessWidget {
-  final Widget icon;
-  final String tooltip;
-  final VoidCallback onTap;
-
-  const _HeaderAction({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: Semantics(
-        button: true,
-        label: tooltip,
-        excludeSemantics: true,
-        child: Material(
-          color: Colors.white.withAlpha(20),
-          borderRadius: BorderRadius.circular(12.r),
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(12.r),
-            // 48dp touch target.
-            child: SizedBox(width: 48, height: 48, child: Center(child: icon)),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Search user card
+// Search results
 // ─────────────────────────────────────────────────────────────────────────────
 class _SearchSectionLabel extends StatelessWidget {
   final String text;
@@ -665,15 +530,12 @@ class _SearchSectionLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.fromLTRB(4.w, 4.h, 4.w, 8.h),
+      padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
       child: Semantics(
         header: true,
         child: Text(
-          text.toUpperCase(),
-          style: TextStyle(
-            fontSize: 12.sp,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 1.2,
+          text,
+          style: AppTextStyles.sectionLabel.copyWith(
             color: colors.textSecondary,
           ),
         ),
@@ -682,6 +544,8 @@ class _SearchSectionLabel extends StatelessWidget {
   }
 }
 
+/// One search hit: a plain row, the whole row is the target; the action word
+/// on the right says what a tap does.
 class _SearchUserCard extends StatelessWidget {
   final String name;
   final String? photoUrl;
@@ -701,57 +565,35 @@ class _SearchUserCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: colors.surface,
-      borderRadius: BorderRadius.circular(16.r),
-      elevation: 0,
+    return Semantics(
+      button: true,
+      label: '$name, $actionLabel',
+      excludeSemantics: true,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(16.r),
         child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: Row(
             children: [
               isGroup
-                  ? GroupAvatar(radius: 16.r)
-                  : _Avatar(
-                      photoUrl: photoUrl,
-                      name: name,
-                      colors: colors,
-                      radius: 16.r,
-                    ),
-              SizedBox(width: 12.w),
+                  ? const GroupAvatar(radius: 20)
+                  : InitialsAvatar(photoUrl: photoUrl, name: name, radius: 20),
+              const SizedBox(width: 12),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      name,
-                      style: TextStyle(
-                        fontSize: 15.sp,
-                        fontWeight: FontWeight.w600,
-                        color: colors.textPrimary,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
+                child: Text(
+                  name,
+                  style: AppTextStyles.bodyLarge.copyWith(
+                    color: colors.textPrimary,
+                  ),
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
-              Container(
-                padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 6.h),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [colors.brandTeal, colors.secondary],
-                  ),
-                  borderRadius: BorderRadius.circular(20.r),
-                ),
-                child: Text(
-                  actionLabel,
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 12.sp,
-                    fontWeight: FontWeight.w600,
-                  ),
+              const SizedBox(width: 12),
+              Text(
+                actionLabel,
+                style: AppTextStyles.labelMedium.copyWith(
+                  fontSize: 14,
+                  color: colors.primary,
                 ),
               ),
             ],
@@ -786,16 +628,22 @@ class _ChatTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final unread = chat.unreadCount > 0;
+    final onError = Theme.of(context).colorScheme.onError;
     return Dismissible(
       key: Key(chat.chatId),
       background: _swipeBg(
-        color: colors.primary,
+        color: colors.surfaceRaised,
+        foreground: colors.textPrimary,
         icon: Icons.clear_all_rounded,
+        label: 'Clear',
         alignment: Alignment.centerLeft,
       ),
       secondaryBackground: _swipeBg(
         color: colors.error,
-        icon: Icons.delete_rounded,
+        foreground: onError,
+        icon: Icons.delete_outline_rounded,
+        label: 'Delete',
         alignment: Alignment.centerRight,
       ),
       confirmDismiss: (dir) async {
@@ -804,14 +652,7 @@ class _ChatTile extends StatelessWidget {
         } else {
           onClear();
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: const Text('Chat cleared on your side'),
-              backgroundColor: colors.brandTeal,
-              behavior: SnackBarBehavior.floating,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12.r),
-              ),
-            ),
+            const SnackBar(content: Text('Chat cleared on your side')),
           );
           return false;
         }
@@ -819,109 +660,71 @@ class _ChatTile extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 10.h),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           child: Row(
             children: [
-              // Avatar with unread badge
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  chat.isGroup
-                      ? GroupAvatar(radius: 22.r)
-                      : _Avatar(
-                          photoUrl: photoUrl,
-                          name: username,
-                          colors: colors,
-                          radius: 22.r,
-                        ),
-                  if (chat.unreadCount > 0)
-                    Positioned(
-                      right: -4,
-                      top: -4,
-                      child: Container(
-                        padding: EdgeInsets.all(4.r),
-                        constraints: BoxConstraints(
-                          minWidth: 20.r,
-                          minHeight: 20.r,
-                        ),
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [colors.brandTeal, colors.secondary],
-                          ),
-                          borderRadius: BorderRadius.circular(12.r),
-                          border: Border.all(
-                            color: Theme.of(context).scaffoldBackgroundColor,
-                            width: 2,
-                          ),
-                        ),
-                        child: Center(
-                          child: Text(
-                            chat.unreadCount > 99
-                                ? '99+'
-                                : '${chat.unreadCount}',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 10.sp,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ),
+              chat.isGroup
+                  ? const GroupAvatar(radius: 24)
+                  : InitialsAvatar(
+                      photoUrl: photoUrl,
+                      name: username,
+                      radius: 24,
                     ),
-                ],
-              ),
-
-              SizedBox(width: 14.w),
-
-              // Content
+              const SizedBox(width: 16),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
                       children: [
                         Expanded(
                           child: Text(
                             username,
-                            style: TextStyle(
-                              fontSize: 15.sp,
-                              fontWeight: chat.unreadCount > 0
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
+                            style: AppTextStyles.titleMedium.copyWith(
                               color: colors.textPrimary,
                             ),
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        if (chat.lastTimestamp != null)
+                        if (chat.lastTimestamp != null) ...[
+                          const SizedBox(width: 8),
                           Text(
                             _formatTimestamp(chat.lastTimestamp!),
-                            style: TextStyle(
-                              fontSize: 11.sp,
-                              color: chat.unreadCount > 0
-                                  ? colors.brandTeal
-                                  : colors.textSecondary,
-                              fontWeight: chat.unreadCount > 0
-                                  ? FontWeight.w600
+                            style: AppTextStyles.labelSmall.copyWith(
+                              color: unread ? colors.primary : colors.textMuted,
+                              fontWeight: unread
+                                  ? FontWeight.w500
                                   : FontWeight.w400,
                             ),
                           ),
+                        ],
                       ],
                     ),
-                    SizedBox(height: 3.h),
-                    Text(
-                      chat.lastMessage ??
-                          (chat.peerDeleted
-                              ? 'Account deleted'
-                              : 'No messages yet'),
-                      style: TextStyle(
-                        fontSize: 13.sp,
-                        color: colors.textSecondary,
-                        fontWeight: chat.unreadCount > 0
-                            ? FontWeight.w500
-                            : FontWeight.w400,
-                      ),
-                      overflow: TextOverflow.ellipsis,
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            chat.lastMessage ??
+                                (chat.peerDeleted
+                                    ? 'Account deleted'
+                                    : 'No messages yet'),
+                            style: AppTextStyles.bodyMedium.copyWith(
+                              color: unread
+                                  ? colors.textPrimary
+                                  : colors.textSecondary,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (unread) ...[
+                          const SizedBox(width: 8),
+                          _UnreadBadge(count: chat.unreadCount, colors: colors),
+                        ],
+                      ],
                     ),
                   ],
                 ),
@@ -935,16 +738,26 @@ class _ChatTile extends StatelessWidget {
 
   Widget _swipeBg({
     required Color color,
+    required Color foreground,
     required IconData icon,
+    required String label,
     required AlignmentGeometry alignment,
   }) {
     return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(colors: [color, color.withAlpha(200)]),
-      ),
+      color: color,
       alignment: alignment,
-      padding: EdgeInsets.symmetric(horizontal: 24.w),
-      child: Icon(icon, color: Colors.white, size: 26),
+      padding: const EdgeInsets.symmetric(horizontal: 24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, color: foreground, size: 24),
+          const SizedBox(height: 4),
+          Text(
+            label,
+            style: AppTextStyles.labelSmall.copyWith(color: foreground),
+          ),
+        ],
+      ),
     );
   }
 
@@ -965,44 +778,37 @@ class _ChatTile extends StatelessWidget {
   }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Reusable Avatar widget
-// ─────────────────────────────────────────────────────────────────────────────
-class _Avatar extends StatelessWidget {
-  final String? photoUrl;
-  final String name;
+/// Unread count: the one accent badge in the list.
+class _UnreadBadge extends StatelessWidget {
+  final int count;
   final AppColors colors;
-  final double radius;
 
-  const _Avatar({
-    required this.photoUrl,
-    required this.name,
-    required this.colors,
-    required this.radius,
-  });
+  const _UnreadBadge({required this.count, required this.colors});
 
   @override
   Widget build(BuildContext context) {
-    final initials = name.isNotEmpty ? name[0].toUpperCase() : '?';
-
-    // Generate a stable color per initial
-    final hue = (initials.codeUnitAt(0) * 47) % 360;
-    final bgColor = HSLColor.fromAHSL(1, hue.toDouble(), 0.55, 0.45).toColor();
-
-    return CircleAvatar(
-      radius: radius,
-      backgroundColor: bgColor,
-      backgroundImage: avatarImageProvider(photoUrl),
-      child: avatarImageProvider(photoUrl) == null
-          ? Text(
-              initials,
-              style: TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.w700,
-                fontSize: (radius * 0.65).sp,
-              ),
-            )
-          : null,
+    final text = count > 99 ? '99+' : '$count';
+    return Semantics(
+      label: '$count unread',
+      excludeSemantics: true,
+      child: Container(
+        constraints: const BoxConstraints(minWidth: 20),
+        height: 20,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: colors.primary,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Text(
+          text,
+          style: AppTextStyles.labelSmall.copyWith(
+            color: colors.onPrimary,
+            fontWeight: FontWeight.w500,
+            height: 1,
+          ),
+        ),
+      ),
     );
   }
 }
