@@ -1,7 +1,5 @@
 # Architecture
 
-Supersedes the outdated `ARCHITECTURE_AND_FILE_STRUCTURE.md` / `FIREBASE_AND_DATABASE_SCHEMA.md` for anything that conflicts.
-
 ## Stack
 
 - Flutter (Dart ^3.12), Material, flutter_screenutil (360×800 design).

@@ -14,7 +14,7 @@ import 'package:krushchat/utils/log.dart';
 ///   * on iOS, a client whose auth token refresh had failed (a revoked
 ///     session, or a stale one after an emulator reset) could later stop
 ///     delivering every listener of the next session, with no error, until
-///     the app restarted (seen 2026-12-29, docs/project_context.md).
+///     the app restarted (seen 2026-12-29).
 ///
 /// Pure logic: the reset itself is injected, so it is tested without
 /// Firebase. AuthController calls [beforeSignIn] before a signed-in user's
