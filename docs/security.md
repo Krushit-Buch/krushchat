@@ -260,7 +260,7 @@ Fixed:
 Open / accepted:
 - **Sender key not pinned on open.** A malicious server could post a message with `senderId = S` and its own `senderKey`; members would show it as from S. Checking `senderKey` against the pinned key would flag every old message after a legitimate key change, so it needs a per-message "unverified sender" state. Deferred (with safety numbers).
 - No rules deny-list for known low-order X25519 encodings (client handles them; adding the list is cheap hardening).
-- Ghost-member risk (server controls `participants`), no forward secrecy, unread inflation by members, the removed member keeps the old title wrap, orphan empty groups, and AAD fields joined with `|` (uids contain no `|`, so no collision was found) — see Encryption above and `project_context.md`.
+- Ghost-member risk (server controls `participants`), no forward secrecy, unread inflation by members, the removed member keeps the old title wrap, orphan empty groups, and AAD fields joined with `|` (uids contain no `|`, so no collision was found) — see Encryption above.
 - `lastMsg` copies in groups you left keep your (encrypted) preview until the next message; not reachable after leaving.
 
 ### 2026-12-20 — Message features (v0.2 step 4)
@@ -332,7 +332,7 @@ Open / accepted:
 - Payment edit: same `edit` transaction as expenses (creator + admin only, by rules); notice text is E2EE like other notices.
 - Rotation verified on the emulator: admin removed Carol (owing ₹200, warning shown); next write created epoch 2 wrapped for Bob + Alice only; new entry carries `e=2`; Carol's own token gets 403 on `ledgerKeys/1`, `ledgerKeys/2`, `ledger/state` and the expenses list. Server docs hold `by, ct, e, iv, t (+u, ub)` only.
 - Checks: `flutter analyze` 10 old infos, 0 new; `flutter test` 125/125; rules `rules_expenses` 72/72, `rules_groups` 69/69, `rules_step4` 73/73. New controllers disposed; logs carry exception types only.
-- Found (not expense code): after the emulator was reset, the app stuck on the splash with a stale signed-in session (Firestore streams kept failing with "internal error"; `_accountGone` didn't sign out). Worked around by recreating the account in the emulator. Root cause not confirmed; the production analogue is an account deleted elsewhere while a device is signed in. Logged in `project_context.md` → Known issues.
+- Found (not expense code): after the emulator was reset, the app stuck on the splash with a stale signed-in session (Firestore streams kept failing with "internal error"; `_accountGone` didn't sign out). Worked around by recreating the account in the emulator. Root cause not confirmed; the production analogue is an account deleted elsewhere while a device is signed in.
   - Fixed 2026-12-22. On `user-not-found` the iOS SDK had already signed out, so `_accountGone`'s guard returned before the local key wipe. The wipe now runs whenever the account is gone, unless a different account is signed in. Effect: a deleted account's E2EE keys are reliably removed from the device (before, they could stay). The hang itself was Firestore write acks awaited during setup; these are now bounded (10 s shared), and queued writes still go out once online. Emulator builds only: `internal-error` from `reload()` = sign out (keys kept). Release builds unchanged for that code.
 
 ### 2026-12-22 — Offline start: onboarding and session claim

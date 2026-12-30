@@ -57,3 +57,14 @@ app.*.map.json
 
 # Local secrets for the Functions emulator (never commit)
 functions/.secret.*
+
+# Firebase CLI deploy cache
+/.firebase/
+
+# Local-only: AI assistant config and working notes
+/CLAUDE.md
+/.claude/
+/docs/project_context.md
+
+# Raw screenshot captures (inputs for tool/brand/make_icons.py, kept locally)
+/design/brand/store/raw/

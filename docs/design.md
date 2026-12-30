@@ -1,6 +1,6 @@
 # Design
 
-Base design system: `theme/` (AppColors extension, light/dark themes, ThemeController). `UI_UX_AND_DESIGN.md` describes the older look and is partly outdated.
+Base design system: `theme/` (AppColors extension, light/dark themes, ThemeController).
 
 ## Unslop audit (2026-12-23, branch `feature/ui-unslop`)
 Seen on the iOS sim: login, onboarding, profile setup, chat list, profile. Chat, groups, expenses, backup read from code. Verdict: heavy slop, full pass. Direction approved by the owner 2026-12-23 (below).
